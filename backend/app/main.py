@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from app import mailer
 from app.claims import sweeper
 from app.paging import PAGING_HEADERS
-from app.routers import areas, auth, claude, docs, github, kpi, notifications, tasks, users
+from app.routers import areas, auth, claude, docs, github, kpi, logs, notifications, tasks, users
 
 # Refuse to start in production with a public or short signing key.
 check_production_settings(settings)
@@ -63,6 +63,7 @@ app.include_router(notifications.router)
 app.include_router(github.router)
 app.include_router(users.router)
 app.include_router(kpi.router)
+app.include_router(logs.router)
 app.include_router(claude.router)
 
 

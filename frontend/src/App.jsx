@@ -11,6 +11,7 @@ import SettingsPage from './pages/SettingsPage'
 import DocumentsPage from './pages/DocumentsPage'
 import GuidePage from './pages/GuidePage'
 import AreasPage from './pages/AreasPage'
+import LogsPage from './pages/LogsPage'
 import ClaudeLoginsPage from './pages/ClaudeLoginsPage'
 import { parseTaskRef } from './lib/constants'
 
@@ -49,6 +50,8 @@ export default function App() {
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/guide" element={<GuidePage />} />
           <Route path="/area-list" element={<AreasPage />} />
+          {/* /logs is the API path, so the page lives at /server-logs. */}
+          <Route path="/server-logs" element={<LogsPage />} />
           <Route path="/shared-logins" element={<ClaudeLoginsPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/board" replace />} />

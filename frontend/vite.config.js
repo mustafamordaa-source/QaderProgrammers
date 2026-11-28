@@ -11,7 +11,7 @@ export default defineConfig({
     // reuse one: Vite matches by prefix and would hand a hard page load (or a
     // refresh, or a pasted link) to the API instead of the app. The client
     // routes are deliberately named out of the way — /board, /inbox, /documents, /guide,
-    // /metrics, /people, /settings, /login. Adding an API prefix here means checking it
+    // /metrics, /people, /settings, /server-logs, /login. Adding an API prefix here means checking it
     // against those (npm run check:routes does it).
     proxy: {
       '/auth': 'http://127.0.0.1:8000',
@@ -21,6 +21,7 @@ export default defineConfig({
       '/kpi': 'http://127.0.0.1:8000',
       '/library': 'http://127.0.0.1:8000',
       '/notifications': 'http://127.0.0.1:8000',
+      '/logs': 'http://127.0.0.1:8000',
       '/health': 'http://127.0.0.1:8000',
       '/claude': 'http://127.0.0.1:8000',
     },

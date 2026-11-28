@@ -402,6 +402,29 @@ is a channel on top:
 
 The CLI and the agent skill that drive this API live in the Qader monorepo.
 
+## Platform logs
+
+The **Logs** page (`/server-logs`) and `GET /logs` show Qader production and
+staging lines from Loki, newest first. The hub calls Grafana's Loki proxy
+server-side with the `LOGS_*` settings; nobody else sees those credentials.
+Until they are set the page says logs are not configured.
+
+- **Who:** members, leads and admins on the web, and bots with `can_work`
+  through their token (`tasks:read` is enough). Viewers and propose-only bots
+  cannot. `logs_access` is on for every account; a lead turns it off on the
+  People screen (`PUT /users/{id}/logs-access`).
+- **Masking:** `app/logmask.py` masks emails, Saudi and international phone
+  numbers, JWTs, bearer and API-key tokens, `password=...` style secrets and
+  the last octet of IPv4 addresses in every line, for everyone but admins.
+- **Limits:** `since` is 15m, 1h, 6h or 24h; `limit` 200 by default, 500 at
+  most; `q` one line of 200 characters, sent to Loki as a quoted `|=` filter;
+  `service` is a known group or a container Loki reported. 30 queries per person
+  per minute, a 20 s timeout and an 8 MB cap on Loki's answer.
+- **Audit:** every query that reaches Loki writes a `log_queries` row (who,
+  agent, parameters, line count, outcome, duration); admins read them at
+  `GET /logs/queries`.
+- **Paging:** the answer's `next_before` goes back as `before` for older lines.
+
 ## Dual assignment
 
 A task has `assignee_1_id` and `assignee_2_id`, both nullable. With two
@@ -603,6 +626,10 @@ POST   /tasks/{id}/links            {kind: blocks|relates|duplicates, to_task_id
 POST   /tasks/{id}/split            one subtask per side: {parts: [{side, assignee_id?}], order?}
 POST   /github/webhook              GitHub only (signed)
 
+GET    /logs                        platform logs: ?env=prod|staging ?service ?level ?q ?since ?limit ?before
+GET    /logs/services               services to filter by (groups, then containers)
+GET    /logs/queries                admin: the latest log reads
+PUT    /users/{id}/logs-access      lead: {enabled} switches one account's log reading
 GET    /kpi/team   /kpi/me   /kpi/programmer/{id}
 GET    /health
 ```
@@ -644,8 +671,8 @@ frontend/
 
 ### Client routes vs API paths
 
-The client routes are `/login`, `/board`, `/inbox`, `/documents`, `/guide`, `/metrics`, `/people` and `/settings`. None of them
-may share a prefix with an API path (`/auth`, `/tasks`, `/users`, `/kpi`,
+The client routes are `/login`, `/board`, `/inbox`, `/documents`, `/guide`, `/metrics`, `/people`, `/server-logs` and `/settings`. None of them
+may share a prefix with an API path (`/auth`, `/tasks`, `/users`, `/kpi`, `/logs`,
 `/health`), because the Vite dev proxy matches by prefix: a client route named
 after an API prefix gets handed to the backend on any hard page load — a
 refresh, a pasted link, a bookmark — while clicking through the app still works.
@@ -733,6 +760,9 @@ Backend settings come from the environment (or a `backend/.env` file):
 | `RATE_LOGIN_PER_MINUTE` | `5` | Per address and email |
 | `RATE_TOKEN_READS_PER_MINUTE` / `RATE_TOKEN_WRITES_PER_MINUTE` | `300` / `60` | Per token |
 | `LINT_BLOCKED_ID_PREFIXES` | empty | Task ID prefixes the text check refuses |
+| `LOGS_GRAFANA_URL` / `LOGS_LOKI_UID` / `LOGS_GRAFANA_TOKEN` | empty | Grafana base URL, Loki datasource UID, Viewer service-account token; logs stay off until all three are set |
+| `LOGS_CF_CLIENT_ID` / `LOGS_CF_CLIENT_SECRET` | empty | Cloudflare Access service token, when Grafana sits behind Access |
+| `LOGS_RATE_PER_MINUTE` / `LOGS_TIMEOUT_SECONDS` / `LOGS_MAX_BYTES` | `30` / `20` / `8000000` | Log queries per person per minute, Loki timeout, largest answer read |
 | `CLAUDE_RELAY_SECRET` | empty | Signs `/claude/ingest` and `/claude/status`; both answer 404 while empty |
 | `CLAUDE_ALERT_TELEGRAM_TOKEN` / `CLAUDE_ALERT_TELEGRAM_CHAT` | empty | Where relay alerts go; page only while empty |
 | `CLAUDE_HOLD_MINUTES` / `CLAUDE_CODE_MINUTES` / `CLAUDE_ITEM_HOURS` | `5` / `10` / `24` | Hold length, when a code shows as expired, when relayed emails are deleted |

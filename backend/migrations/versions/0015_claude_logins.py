@@ -3,14 +3,14 @@
 Five new tables; nothing existing changes. Way back: restore the pre-deploy
 backup (or drop the five tables; nothing else references them).
 
-Revision ID: 0014
-Revises: 0013
+Revision ID: 0015
+Revises: 0014
 """
 
 from alembic import op
 
-revision = "0014"
-down_revision = "0013"
+revision = "0015"
+down_revision = "0014"
 branch_labels = None
 depends_on = None
 
@@ -95,4 +95,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    raise RuntimeError("Restore the pre-deploy backup to go back before 0014.")
+    raise RuntimeError("Restore the pre-deploy backup to go back before 0015.")

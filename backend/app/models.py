@@ -277,6 +277,9 @@ class User(Base):
     email_notifications: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     notify_kinds: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     notify_address: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # May read platform logs (members, leads, working bots). On by default; a
+    # lead or admin can switch it off for one account.
+    logs_access: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", nullable=False)
 
     # Not a column. `get_auth` sets it on every request: the agent name fixed on
     # the API token in use (see ApiToken.agent_name), or None. Claims, `mine`,
@@ -902,6 +905,31 @@ class TaskLink(Base):
         UniqueConstraint("from_task_id", "to_task_id", "kind", name="uq_task_links"),
         CheckConstraint("from_task_id != to_task_id", name="ck_task_links_not_self"),
     )
+
+
+class LogQuery(Base):
+    """One read of the platform logs: who asked, what, and how many lines came
+    back. Written for every query that reached Loki, ok or failed."""
+
+    __tablename__ = "log_queries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    actor_kind: Mapped[ActorKind] = mapped_column(
+        _str_enum(ActorKind, "log_query_actor_kind"), default=ActorKind.human, nullable=False
+    )
+    agent_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    token_id: Mapped[int | None] = mapped_column(ForeignKey("api_tokens.id"), nullable=True)
+    env: Mapped[str] = mapped_column(String(10), nullable=False)
+    # env, service, level, q, since, limit, before as sent.
+    params: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    line_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # ok or error
+    outcome: Mapped[str] = mapped_column(String(8), default="ok", nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+    user: Mapped[User] = relationship(lazy="joined")
 
 
 # --- Claude login sharing ----------------------------------------------------

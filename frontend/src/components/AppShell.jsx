@@ -16,7 +16,7 @@ function navClass({ isActive }) {
 }
 
 export default function AppShell() {
-  const { user, logout, isLead, isAdmin, roles } = useAuth()
+  const { user, logout, isLead, isMember, isAdmin, roles } = useAuth()
   // Shared Claude accounts: admins always; people with the member or lead role
   // once an admin has shown the page to the team (the API decides which accounts).
   const [claudeVisible, setClaudeVisible] = useState(false)
@@ -34,6 +34,8 @@ export default function AppShell() {
     }
   }, [isAdmin, user?.id])
   const canUseClaude = isAdmin || (claudeVisible && (isLead || roles?.includes('member')))
+  // Members, leads and admins read platform logs unless a lead switched it off.
+  const canReadLogs = (isLead || isMember) && user?.logs_access !== false
 
   return (
     <NotificationsProvider>
@@ -66,6 +68,11 @@ export default function AppShell() {
               {isLead && (
                 <NavLink to="/people" className={navClass}>
                   People
+                </NavLink>
+              )}
+              {canReadLogs && (
+                <NavLink to="/server-logs" className={navClass}>
+                  Logs
                 </NavLink>
               )}
               <NavLink to="/settings" className={navClass}>

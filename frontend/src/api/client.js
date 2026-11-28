@@ -137,6 +137,10 @@ export function isVersionConflict(err) {
 const NOTIFICATION_EXPAND = 'task,thread'
 
 export const api = {
+  // Platform logs (Loki). params: { env, service, level, q, since, limit, before }.
+  logs: (params) => request('/logs', { params }),
+  logServices: () => request('/logs/services'),
+
   login: (email, password) => request('/auth/login', { method: 'POST', body: { email, password } }),
   me: () => request('/auth/me'),
 
@@ -284,6 +288,7 @@ export const api = {
   updateUser: (id, payload) => request(`/users/${id}`, { method: 'PATCH', body: payload }),
   resetPassword: (id, password) =>
     request(`/users/${id}/password`, { method: 'POST', body: { password } }),
+  setLogsAccess: (id, enabled) => request(`/users/${id}/logs-access`, { method: 'PUT', body: { enabled } }),
   botTokens: (id) => request(`/users/${id}/tokens`),
   issueBotToken: (id, payload) => request(`/users/${id}/tokens`, { method: 'POST', body: payload }),
 
