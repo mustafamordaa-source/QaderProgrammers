@@ -1,15 +1,13 @@
 import {
   SIDES,
   SIDE_LABELS,
-  STATUS_LABELS,
   allowedTargets,
   claimIsLive,
-  hasLeadRights,
   isWorkerOn,
   moveNeedsComment,
   moveNeedsCriteriaMet,
-  reachableTargets,
-} from '../../lib/constants'
+} from '../../lib/constants.js'
+import { columnBlockReason } from '../../lib/moveReasons.js'
 
 // One column is 300px wide with a 12px gap (Tailwind gap-3). The scroller steps
 // by this much, so keep the numbers and the classes in step.
@@ -42,28 +40,11 @@ export function dropTarget(column, task, targets) {
   )
 }
 
-/** One short line on why `task` cannot be dropped on `column`, or null. */
+/** One short line on why `task` cannot be dropped on `column`, or null. The
+ *  words come from lib/moveReasons.js, the same ones the task view shows. */
 export function dropBlockReason(column, task, targets, user) {
-  if (!task || column.statuses.includes(task.status)) return null
-  if (dropTarget(column, task, targets)) return null
-  const to = column.label
-  if (targets.length === 0) {
-    if (task.status === 'done') return 'Done tasks stay in Done.'
-    return 'Only the assignees, the person holding the claim or a lead can move this task.'
-  }
-  const legal = column.statuses.filter((status) => targets.includes(status))
-  if (legal.some((status) => moveNeedsComment(task.status, status))) {
-    return `Moving it to ${to} needs a comment. Open the task and do it there.`
-  }
-  if (legal.some((status) => moveNeedsCriteriaMet(status)) && task.criteria_open > 0) {
-    const n = task.criteria_open
-    return `Close its ${n} open acceptance criteri${n === 1 ? 'on' : 'a'} before ${to}.`
-  }
-  const reachable = reachableTargets(task.status, task.resume_status)
-  if (!hasLeadRights(user) && column.statuses.some((status) => reachable.includes(status))) {
-    return `Only a lead can move it to ${to}.`
-  }
-  return `${STATUS_LABELS[task.status] ?? task.status} tasks cannot go straight to ${to}.`
+  if (!task) return null
+  return columnBlockReason(column, task, user, Boolean(dropTarget(column, task, targets)))
 }
 
 /** Done, newest change first. */

@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { RichText } from '../../MarkdownPreview'
 import { api } from '../../../api/client'
 import { ActorBadge, PlainText, StatusBadge } from '../../Badges'
-import { CRITERION_LABELS, taskKey } from '../../../lib/constants'
+import { CRITERION_LABELS, STATUS_LABELS, moveNeedsCriteriaMet, taskKey } from '../../../lib/constants'
+import { criteriaCount, editBlockReason, moveLabel, moveOptions } from '../../../lib/moveReasons'
 import { formatDateTime } from '../../../lib/format'
 import { HandIcon, LockIcon, PartIcon } from '../BoardIcons'
 import CrossSideTake from '../CrossSideTake'
@@ -131,12 +132,23 @@ function TakePartAcross({ ctx, criterion }) {
   )
 }
 
-function CriterionRow({ ctx, criterion }) {
+// What counts as evidence, shown under the field so nobody has to guess.
+const EVIDENCE_HELP = {
+  met: 'Paste what proves it. Examples: a PR link (https://github.com/org/repo/pull/12), a commit, or the command and its result ("pytest tests/test_tasks.py: 41 passed").',
+  dropped: 'Say why it no longer applies. Examples: "Out of scope, moved to HUB-40" or "The lead agreed to skip it".',
+}
+
+function CriterionRow({ ctx, criterion, autoOpen = false, waiting = false }) {
   const { task, isWorker, isReadOnly, busy, run, openTask } = ctx
-  // null, 'met' or 'dropped': which inline form is open.
-  const [mode, setMode] = useState(null)
-  const [evidence, setEvidence] = useState(criterion.evidence ?? '')
   const canEdit = isWorker && !isReadOnly
+  // null, 'met' or 'dropped': which inline form is open.
+  const [mode, setMode] = useState(autoOpen && canEdit && criterion.state === 'open' ? 'met' : null)
+  const [evidence, setEvidence] = useState(criterion.evidence ?? '')
+  const rowRef = useRef(null)
+
+  useEffect(() => {
+    if (autoOpen) rowRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [autoOpen])
 
   async function submit(event) {
     event.preventDefault()
@@ -149,7 +161,12 @@ function CriterionRow({ ctx, criterion }) {
   }
 
   return (
-    <li className="flex gap-3 rounded-lg border border-hairline p-3">
+    <li
+      ref={rowRef}
+      className={`flex gap-3 rounded-lg border p-3 ${
+        waiting && criterion.state === 'open' && canEdit ? 'border-warning/50' : 'border-hairline'
+      }`}
+    >
       <span className="tabular mt-0.5 w-6 shrink-0 text-right text-sm font-semibold text-ink-muted">
         {criterion.n}.
       </span>
@@ -197,15 +214,26 @@ function CriterionRow({ ctx, criterion }) {
           crossSidePart(task, criterion) && <TakePartAcross ctx={ctx} criterion={criterion} />}
 
         {canEdit && !mode && (
-          <div className="mt-2 flex flex-wrap gap-3">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             {criterion.state === 'open' ? (
               <>
-                <button type="button" className={linkButton} disabled={busy} onClick={() => setMode('met')}>
-                  Mark met
+                <button
+                  type="button"
+                  className={`${secondaryButton} border-good/50 px-2.5 py-1 text-xs font-medium text-good`}
+                  disabled={busy}
+                  onClick={() => setMode('met')}
+                >
+                  Mark met…
                 </button>
-                <button type="button" className={linkButton} disabled={busy} onClick={() => setMode('dropped')}>
-                  Drop
+                <button
+                  type="button"
+                  className={`${secondaryButton} px-2.5 py-1 text-xs`}
+                  disabled={busy}
+                  onClick={() => setMode('dropped')}
+                >
+                  Drop…
                 </button>
+                {waiting && <span className="text-xs text-ink-muted">Met needs evidence. Drop needs a reason.</span>}
               </>
             ) : (
               <button
@@ -229,7 +257,7 @@ function CriterionRow({ ctx, criterion }) {
             <label className="block text-xs font-medium" htmlFor={`evidence-${criterion.n}`}>
               {mode === 'met'
                 ? 'Evidence: the command and its result, a commit or a PR link (required)'
-                : 'Why drop it? (optional)'}
+                : 'Why drop it? (required)'}
             </label>
             <textarea
               id={`evidence-${criterion.n}`}
@@ -237,18 +265,22 @@ function CriterionRow({ ctx, criterion }) {
               dir="auto"
               autoFocus
               maxLength={4000}
-              required={mode === 'met'}
+              required
+              aria-describedby={`evidence-help-${criterion.n}`}
               value={evidence}
               onChange={(e) => setEvidence(e.target.value)}
               className={smallInputClass}
             />
+            <p id={`evidence-help-${criterion.n}`} className="text-xs text-ink-muted">
+              {EVIDENCE_HELP[mode]}
+            </p>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setMode(null)} className={secondaryButton}>
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={busy || (mode === 'met' && !evidence.trim())}
+                disabled={busy || !evidence.trim()}
                 className={primaryButton}
               >
                 {mode === 'met' ? 'Mark met' : 'Drop criterion'}
@@ -261,9 +293,18 @@ function CriterionRow({ ctx, criterion }) {
   )
 }
 
-export default function CriteriaTab({ ctx, criteria }) {
-  const { task, isWorker, isReadOnly, closed, busy, run } = ctx
+export default function CriteriaTab({ ctx, criteria, focusCriterion = undefined }) {
+  const { task, user, isLead, isWorker, isReadOnly, closed, busy, run } = ctx
   const [text, setText] = useState('')
+  const options = moveOptions(task, user)
+  // Moves that wait on these criteria, and moves they just unlocked.
+  const waitingOn = options.filter((option) => option.block?.code === 'criteria_open')
+  const unlocked = options.filter((option) => moveNeedsCriteriaMet(option.status) && !option.block)
+  const canEdit = isWorker && !isReadOnly
+  const editBlock = !closed && !canEdit ? editBlockReason(task, user) : null
+  // A "fix it" button asked for a criterion: that one, or the first open one.
+  const focusN =
+    focusCriterion === undefined ? null : focusCriterion ?? criteria.find((c) => c.state === 'open')?.n ?? null
   const open = criteria.filter((c) => c.state === 'open').length
   const met = criteria.filter((c) => c.state === 'met').length
   const taken = criteria.filter((c) => c.subtask).length
@@ -282,6 +323,42 @@ export default function CriteriaTab({ ctx, criteria }) {
           ? 'No acceptance criteria yet.'
           : `${met} met, ${open} open, ${criteria.length - met - open} dropped. Review and Done stay locked while any is open.`}
       </p>
+      {waitingOn.length > 0 && canEdit && (
+        <p role="note" className="rounded-lg border border-warning/50 px-3 py-2 text-sm text-ink">
+          <span className="font-medium">
+            {waitingOn.map((option) => STATUS_LABELS[option.status]).join(' and ')} wait
+            {waitingOn.length === 1 ? 's' : ''} on {criteriaCount(open)}.
+          </span>{' '}
+          For each one, choose Mark met and paste the evidence, or choose Drop and say why.
+        </p>
+      )}
+      {open === 0 && criteria.length > 0 && unlocked.length > 0 && !closed && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-good/40 px-3 py-2 text-sm text-ink"
+        >
+          <span>Every criterion is closed.</span>
+          {unlocked.map((option) => (
+            <button
+              key={option.status}
+              type="button"
+              disabled={busy}
+              className={primaryButton}
+              onClick={() =>
+                run(() => api.changeStatus(task.id, { status: option.status, comment: null, expectedVersion: task.version }))
+              }
+            >
+              {option.status === 'in_review' ? 'Move to In review' : moveLabel(task, option.status, isLead)}
+            </button>
+          ))}
+        </div>
+      )}
+      {editBlock && open > 0 && (
+        <p className="flex items-start gap-1.5 text-xs text-ink-muted">
+          <LockIcon className="mt-0.5 h-3 w-3" />
+          <span>{editBlock}</span>
+        </p>
+      )}
       {(taken > 0 || partsOpen) && (
         <p className="text-xs text-ink-muted">
           Each criterion is a part one person can take. Taking a part makes a subtask for it, claimed by you; the
@@ -293,7 +370,13 @@ export default function CriteriaTab({ ctx, criteria }) {
       {criteria.length > 0 && (
         <ol className="space-y-2">
           {criteria.map((criterion) => (
-            <CriterionRow key={criterion.id} ctx={ctx} criterion={criterion} />
+            <CriterionRow
+              key={criterion.id}
+              ctx={ctx}
+              criterion={criterion}
+              waiting={waitingOn.length > 0}
+              autoOpen={focusN !== null && criterion.n === focusN}
+            />
           ))}
         </ol>
       )}

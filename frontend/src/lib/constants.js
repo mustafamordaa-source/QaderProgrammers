@@ -91,7 +91,7 @@ const PARKABLE = new Set(['backlog', 'to_do', 'in_progress', 'in_review'])
 const PARKING = new Set(['blocked', 'needs_confirm'])
 const CLOSED = new Set(['done', 'dropped'])
 const LEADER_ONLY_TARGETS = new Set(['done', 'dropped'])
-const LEADER_ONLY_MOVES = new Set([
+export const LEADER_ONLY_MOVES = new Set([
   'proposed>backlog',
   'proposed>to_do',
   'backlog>to_do',

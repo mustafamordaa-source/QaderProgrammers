@@ -7,6 +7,7 @@ import PointsPicker from '../PointsPicker'
 import TaskPicker from '../TaskPicker'
 import RequesterFields from '../RequesterFields'
 import { LockIcon } from '../BoardIcons'
+import { assignBlockReason, editBlockReason } from '../../../lib/moveReasons'
 import CrossSideTake, { crossSideOpen } from '../CrossSideTake'
 import {
   AUDIENCES,
@@ -608,7 +609,11 @@ function ClaimPanel({ ctx }) {
         <button
           type="button"
           disabled={busy}
-          onClick={() => run(() => api.release(task.id), { success: 'Claim released.' })}
+          onClick={() =>
+            run(() => api.release(task.id), {
+              success: 'Claim released. The task is free for someone else to take.',
+            })
+          }
           className={`${secondaryButton} mt-2.5`}
         >
           Release claim
@@ -622,7 +627,10 @@ function ClaimPanel({ ctx }) {
 function AssignControl({ ctx, programmers }) {
   const { task, user, run, busy } = ctx
   const [who, setWho] = useState('')
-  if (!task.can_assign) return null
+  if (!task.can_assign) {
+    const why = assignBlockReason(task, user)
+    return why ? <span className="mt-1 block text-xs font-normal text-ink-muted">{why}</span> : null
+  }
   const choices = programmers.filter((p) => p.id !== task.assignee_1_id)
 
   async function assign() {
@@ -656,7 +664,7 @@ function AssignControl({ ctx, programmers }) {
 }
 
 export default function OverviewTab({ ctx }) {
-  const { task, people, isLead, isWorker, isReadOnly, closed, openTask } = ctx
+  const { task, user, people, isLead, isWorker, isReadOnly, closed, openTask } = ctx
   const [editing, setEditing] = useState(false)
   const programmers = assignablePeople(people)
   const assignees = [task.assignee_1, task.assignee_2].filter(Boolean)
@@ -736,6 +744,9 @@ export default function OverviewTab({ ctx }) {
           <button type="button" onClick={() => setEditing(true)} className={secondaryButton}>
             {isLead ? 'Edit task' : 'Edit summary, side, audience, tags and areas'}
           </button>
+        )}
+        {!isLead && !isWorker && !closed && (
+          <p className="text-xs text-ink-muted">No editing: {editBlockReason(task, user)}</p>
         )}
       </div>
 

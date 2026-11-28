@@ -1,34 +1,16 @@
 import { useState } from 'react'
 import { api } from '../../../api/client'
+import { STATUS_LABELS } from '../../../lib/constants'
 import {
-  STATUS_LABELS,
-  allowedTargets,
-  isParked,
-  moveNeedsCriteriaMet,
-  taskIdList,
-} from '../../../lib/constants'
+  closedLine,
+  groupBlocks,
+  moveLabel,
+  moveOptions,
+  waitingLine,
+} from '../../../lib/moveReasons'
+import { LockIcon } from '../BoardIcons'
+import FixAction from './FixAction'
 import { dangerButton, inputClass, primaryButton, secondaryButton, sectionTitle } from './ui'
-
-// Moves that open a comment box first: required for drop and send-back,
-// optional when parking a task.
-function commentRule(from, to) {
-  if (to === 'dropped') return 'required'
-  if (from === 'in_review' && to === 'in_progress') return 'required'
-  if (to === 'blocked' || to === 'needs_confirm') return 'optional'
-  return null
-}
-
-function buttonLabel(task, target, isLead) {
-  if (isLead && task.status === 'in_review') {
-    if (target === 'done') return 'Approve & close'
-    if (target === 'in_progress') return 'Send back to In progress'
-  }
-  if (target === 'dropped') return 'Drop…'
-  if (isParked(task.status) && target === (task.resume_status || 'to_do')) {
-    return `Resume: ${STATUS_LABELS[target]}`
-  }
-  return STATUS_LABELS[target] ?? target
-}
 
 function buttonClass(task, target, isLead) {
   if (target === 'dropped') return dangerButton
@@ -41,6 +23,11 @@ function buttonClass(task, target, isLead) {
   return 'rounded-lg border border-hairline px-3.5 py-1.5 text-sm font-medium transition hover:border-series1 hover:text-series1 disabled:opacity-60'
 }
 
+// A move that is closed to this person: still focusable, so the reason under
+// the buttons reaches keyboard and screen-reader users too.
+const lockedClass =
+  'inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg border border-dashed border-hairline px-3.5 py-1.5 text-sm font-medium text-ink-muted'
+
 const PROMPTS = {
   dropped: 'Why is this task being dropped?',
   in_progress: 'What needs to change before this comes back to review?',
@@ -48,122 +35,142 @@ const PROMPTS = {
   needs_confirm: 'What needs confirming? (optional)',
 }
 
+/**
+ * Every status the task can reach from here. A move that is closed to you
+ * stays on screen, locked, with one line on why and the next step beside it.
+ * The words come from lib/moveReasons.js, the same ones the board drag shows.
+ */
 export default function StatusActions({ ctx }) {
-  const { task, user, isLead, isReadOnly, isWorker, busy, run } = ctx
+  const { task, user, isLead, isReadOnly, busy, run } = ctx
   const [pending, setPending] = useState(null)
   const [comment, setComment] = useState('')
 
-  const targets = allowedTargets(task, user, isWorker)
-  const criteriaOpen = task.criteria_open ?? 0
-  const blockers = task.blocked_by ?? []
-  const childrenOpen = task.children_open ?? 0
-  // Mirrors change_status: an open blocker refuses a start (a send-back from
-  // review still goes through), an open subtask refuses Done.
-  const blockedStart = (target) =>
-    target === 'in_progress' && task.status !== 'in_review' && blockers.length > 0
-  const childLocked = (target) => target === 'done' && childrenOpen > 0
-  const blockerText = `Blocked by open task ${taskIdList(blockers)}. Finish or unlink it first.`
-  const childText = `${childrenOpen} subtask${childrenOpen === 1 ? ' is' : 's are'} still open. Close ${
-    childrenOpen === 1 ? 'it' : 'them'
-  } before Done.`
-
-  if (targets.length === 0) {
-    let hint = null
-    if (isReadOnly) hint = 'Viewer accounts are read-only.'
-    else if (task.status === 'in_review' && !isLead) hint = 'Waiting on a lead to approve or send this back.'
-    else if (task.status === 'proposed' || task.status === 'backlog') {
-      hint = !isLead ? 'A lead decides when this enters the plan.' : null
-    } else if (!isWorker && !isLead && task.status !== 'done' && task.status !== 'dropped') {
-      hint = task.claimable
-        ? 'Claim this task to work on it.'
-        : task.claim_block_text || 'Only the people assigned to this task can move it.'
-    }
-    return hint ? <p className="mt-4 text-xs text-ink-muted">{hint}</p> : null
+  const options = moveOptions(task, user)
+  if (options.length === 0) {
+    const line = closedLine(task)
+    return line ? <p className="mt-4 text-xs text-ink-muted">{line}</p> : null
+  }
+  const groups = groupBlocks(options)
+  const waiting = waitingLine(task)
+  const whyId = (status) => {
+    const index = groups.findIndex((group) => group.statuses.includes(status))
+    return index === -1 ? undefined : `move-why-${task.id}-${index}`
   }
 
-  function move(target, text) {
-    return run(
-      () =>
-        api.changeStatus(task.id, {
-          status: target,
-          comment: text?.trim() || null,
-          expectedVersion: task.version,
-        }),
+  // A viewer never moves anything: one line says so, without a row of locks.
+  if (isReadOnly) {
+    return (
+      <div className="mt-4 space-y-1 text-xs text-ink-muted">
+        {waiting && <p>{waiting}</p>}
+        <p>Viewer accounts are read-only. Ask an admin for the member role to move tasks.</p>
+      </div>
     )
   }
 
-  async function choose(target) {
-    if (commentRule(task.status, target)) {
-      setPending(target)
+  function move(target, text) {
+    return run(() =>
+      api.changeStatus(task.id, {
+        status: target,
+        comment: text?.trim() || null,
+        expectedVersion: task.version,
+      }),
+    )
+  }
+
+  async function choose(option) {
+    if (option.block) return
+    if (option.comment) {
+      setPending(option)
       setComment('')
       return
     }
-    await move(target)
+    await move(option.status)
   }
 
   async function submit(event) {
     event.preventDefault()
-    if (await move(pending, comment)) {
+    if (await move(pending.status, comment)) {
       setPending(null)
       setComment('')
     }
   }
 
-  const rule = pending ? commentRule(task.status, pending) : null
+  const questions = task.open_questions ?? 0
 
   return (
     <div className="mt-4 rounded-lg border border-hairline p-3">
       <h4 className={sectionTitle}>
         {isLead && task.status === 'in_review' ? 'Review decision' : 'Move to'}
       </h4>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {targets.map((target) => {
-          const lockedByCriteria = moveNeedsCriteriaMet(target) && criteriaOpen > 0
-          const reason = blockedStart(target)
-            ? blockerText
-            : childLocked(target)
-              ? childText
-              : lockedByCriteria
-                ? 'Mark every criterion met or dropped first'
-                : undefined
-          return (
-            <button
-              key={target}
-              type="button"
-              disabled={busy || Boolean(reason)}
-              title={reason}
-              onClick={() => choose(target)}
-              className={buttonClass(task, target, isLead)}
-            >
-              {buttonLabel(task, target, isLead)}
-            </button>
-          )
-        })}
-      </div>
-      {criteriaOpen > 0 && targets.some(moveNeedsCriteriaMet) && (
-        <p className="mt-2 text-xs text-ink-muted">
-          {criteriaOpen} acceptance criteri{criteriaOpen === 1 ? 'on is' : 'a are'} still open. Mark
-          each met (with evidence) or dropped before review or done.
+      {waiting && (
+        <p className="mt-1.5 text-xs text-ink-secondary">
+          {waiting}
+          {questions > 0 && ` ${questions} open question${questions === 1 ? '' : 's'}: see the Discussion tab.`}
         </p>
       )}
-      {targets.some(blockedStart) && <p className="mt-2 text-xs text-ink-muted">{blockerText}</p>}
-      {targets.some(childLocked) && <p className="mt-2 text-xs text-ink-muted">{childText}</p>}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {options.map((option) =>
+          option.block ? (
+            <button
+              key={option.status}
+              type="button"
+              aria-disabled="true"
+              aria-describedby={whyId(option.status)}
+              onClick={(event) => event.preventDefault()}
+              className={lockedClass}
+            >
+              <LockIcon className="h-3 w-3" />
+              {moveLabel(task, option.status, isLead).replace('…', '')}
+            </button>
+          ) : (
+            <button
+              key={option.status}
+              type="button"
+              disabled={busy}
+              onClick={() => choose(option)}
+              className={buttonClass(task, option.status, isLead)}
+            >
+              {moveLabel(task, option.status, isLead)}
+            </button>
+          ),
+        )}
+      </div>
+
+      {groups.length > 0 && (
+        <ul className="mt-2.5 space-y-1.5" aria-label="Why some moves are locked">
+          {groups.map((group, index) => (
+            <li
+              key={group.reason}
+              id={`move-why-${task.id}-${index}`}
+              className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-secondary"
+            >
+              <span>
+                <span className="font-medium text-ink">
+                  {group.statuses.map((status) => STATUS_LABELS[status] ?? status).join(', ')}:
+                </span>{' '}
+                <span dir="auto">{group.reason}</span>
+              </span>
+              <FixAction fix={group.fix} ctx={ctx} />
+            </li>
+          ))}
+        </ul>
+      )}
 
       {pending && (
         <form onSubmit={submit} className="mt-3">
           <label className="block text-sm font-medium" htmlFor="move-comment">
-            {PROMPTS[pending] ?? `Comment for ${STATUS_LABELS[pending]}`}
+            {PROMPTS[pending.status] ?? `Comment for ${STATUS_LABELS[pending.status]}`}
           </label>
           <textarea
             id="move-comment"
             rows={3}
             dir="auto"
             autoFocus
-            required={rule === 'required'}
+            required={pending.comment === 'required'}
             value={comment}
             onChange={(event) => setComment(event.target.value)}
             placeholder={
-              rule === 'required' ? 'Required. This goes into the task history.' : 'Optional.'
+              pending.comment === 'required' ? 'Required. This goes into the task history.' : 'Optional.'
             }
             className={inputClass}
           />
@@ -173,10 +180,10 @@ export default function StatusActions({ ctx }) {
             </button>
             <button
               type="submit"
-              disabled={busy || (rule === 'required' && !comment.trim())}
-              className={pending === 'dropped' || pending === 'in_progress' ? dangerButton : primaryButton}
+              disabled={busy || (pending.comment === 'required' && !comment.trim())}
+              className={pending.status === 'dropped' || pending.status === 'in_progress' ? dangerButton : primaryButton}
             >
-              {buttonLabel(task, pending, isLead).replace('…', '')}
+              {moveLabel(task, pending.status, isLead).replace('…', '')}
             </button>
           </div>
         </form>

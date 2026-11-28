@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { STATUS_LABELS, STATUS_STYLES } from '../lib/constants'
+import { MOVE_RULES } from '../lib/moveReasons'
 
 // The guide's text lives in SECTIONS so the search box can filter it and edits
 // stay in one place. Strings render as plain text; `backticks` become inline
@@ -166,6 +167,21 @@ const SECTIONS = [
       {
         type: 'p',
         text: 'A lead reads the hand-back, the evidence on each criterion and the PR. Approve moves the task to done. Reject sends it back to in_progress with a comment that says what to fix, and the assignee gets a "sent back" notification.',
+      },
+    ],
+  },
+  {
+    id: 'why-locked',
+    title: 'Why can’t I move this task?',
+    blocks: [
+      {
+        type: 'p',
+        text: 'The task view lists each status the task can reach. A move you cannot make shows a lock, one line on the reason and a button for the next step. The board shows the same line when you drag a card onto a column that refuses it.',
+      },
+      { type: 'table', head: ['What you see', 'Why', 'What to do'], rows: MOVE_RULES },
+      {
+        type: 'note',
+        text: 'The common case: your subtask is In progress and In review is locked. Open the Criteria tab, mark each criterion met with its evidence or drop it with a reason, then press Move to In review.',
       },
     ],
   },

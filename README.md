@@ -70,6 +70,7 @@ check, rate limits, and migrating an old database file in place.
 ```bash
 cd frontend
 npm run check:routes               # client routes vs API paths (also runs on build)
+npm test                           # node --test: the move reasons (src/lib/moveReasons.test.js)
 ```
 
 ---
@@ -116,6 +117,13 @@ leader only: proposed/backlog triage, done, dropped (reason required)
 The whole matrix lives in `backend/app/transitions.py`. The frontend mirrors
 it in `frontend/src/lib/constants.js` only so the UI offers valid moves; the
 server re-validates every request.
+
+A move that is closed to the reader stays on screen with its reason and a next
+step (open the Criteria tab, open the subtask in the way, claim the task). The
+words live in `frontend/src/lib/moveReasons.js`, one pure module read by the
+board drag, the task view and the guide's "Why can't I move this task?"
+section. When you change a rule in `transitions.py` or `change_status`, change
+that module and its test too.
 
 ## Roles in more detail
 
