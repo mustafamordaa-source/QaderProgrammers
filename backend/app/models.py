@@ -930,3 +930,110 @@ class LogQuery(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
 
     user: Mapped[User] = relationship(lazy="joined")
+
+
+# --- Claude login sharing ----------------------------------------------------
+# Shared Claude subscription accounts. A Google Apps Script in the relay
+# mailbox posts each Anthropic email (login code or link) to /claude/ingest;
+# the hub shows it only to the person holding that account at the time.
+# No owner email addresses are stored: the relay sends short names (a1, a2...).
+
+
+class ClaudeAccount(Base):
+    __tablename__ = "claude_accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Short name used everywhere (qlogin, the relay script): a1, a2, ...
+    name: Mapped[str] = mapped_column(String(20), unique=True, nullable=False)
+    label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # "team": people with the member or lead role see it and may hold it;
+    # "admin": admins only.
+    visibility: Mapped[str] = mapped_column(String(10), default="admin", nullable=False)
+    sort: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Usage and login ends, pushed by the status job (POST /claude/status).
+    session_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    session_resets_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    weekly_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    weekly_resets_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Machines this account is signed in on: [{"host": "CS", "ends_at": iso, "level": "ok"}].
+    logins: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
+    status_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # The relay's last email for this account (items purge after a day).
+    last_relayed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class ClaudeRelayState(Base):
+    """One row: when the relay last checked in, and the alerts sent about it."""
+
+    __tablename__ = "claude_relay_state"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # When the "relay is silent" alert went out for the current outage.
+    silent_alerted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Recent alerts, newest first: [{"at": iso, "key": str, "text": str}].
+    alerts: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
+    # The page is hidden from the team until an admin shows it (PUT /claude/visibility).
+    team_visible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class ClaudeHold(Base):
+    """One person using one account for a few minutes. While it runs, nobody
+    else may hold the account, and login emails go to this person only."""
+
+    __tablename__ = "claude_holds"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("claude_accounts.id"), nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    released_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # An admin's hold: others see "busy" with no name, and it stays out of the history.
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # The holder said the sign-in worked.
+    signed_in_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # A login email was attached to this hold (first one).
+    code_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # The holder pressed Show on one of its emails (first time).
+    revealed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    user: Mapped[User] = relationship(lazy="joined")
+
+
+class ClaudeLoginItem(Base):
+    """One relayed email. Purged after a day; a code only matters for minutes."""
+
+    __tablename__ = "claude_login_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("claude_accounts.id"), nullable=True, index=True
+    )
+    # login_code, login_link, gmail_forwarding, notice
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    link: Mapped[str | None] = mapped_column(Text, nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    requester: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    # The hold that was running when it arrived; NULL means admins only.
+    hold_id: Mapped[int | None] = mapped_column(ForeignKey("claude_holds.id"), nullable=True)
+
+
+class ClaudeAudit(Base):
+    """Who held, released or revealed which account, and when."""
+
+    __tablename__ = "claude_audit"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("claude_accounts.id"), nullable=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    # hold, extend, release, reveal, signed_in, show, hide
+    action: Mapped[str] = mapped_column(String(20), nullable=False)
+    item_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)

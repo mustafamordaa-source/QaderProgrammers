@@ -124,6 +124,37 @@ class Settings(BaseSettings):
     def logs_configured(self) -> bool:
         return bool(self.logs_grafana_url and self.logs_loki_uid and self.logs_grafana_token)
 
+    # --- Claude login sharing -----------------------------------------------
+    # The relay (Apps Script) and the status job sign their posts with this.
+    # /claude/ingest and /claude/status answer 404 until it is set.
+    claude_relay_secret: str = ""
+    # How long one person holds an account, and the most "More time" allows.
+    claude_hold_minutes: int = 5
+    claude_hold_max_minutes: int = 15
+    # The relay is a minute or two behind: an email this late still goes to
+    # the hold that just ended. A running hold gets at least this long once
+    # an email arrives.
+    claude_late_minutes: int = 3
+    claude_extend_on_code_minutes: int = 2
+    # A code older than this shows as expired.
+    claude_code_minutes: int = 10
+    # Relayed emails are deleted after this.
+    claude_item_hours: int = 24
+    # Posts older than this are refused (replay guard).
+    claude_post_max_age_seconds: int = 600
+    # Alerts about the relay (silent, unknown email format, a login email with
+    # no hold, holds that keep getting no email) go to this Telegram chat
+    # when both are set; they always show on the page for admins.
+    claude_alert_telegram_token: str = ""
+    claude_alert_telegram_chat: str = ""
+    # The relay checks in every few minutes; silent this long means it stopped.
+    claude_relay_silent_minutes: int = 15
+    # "auto": the watcher thread runs; "off": never (tests).
+    claude_watch: str = "auto"
+    claude_watch_seconds: int = 60
+    # Usage older than this shows greyed and counts less for the suggestion.
+    claude_usage_stale_hours: int = 6
+
     @property
     def email_enabled(self) -> bool:
         return bool(self.smtp_host and self.smtp_from)

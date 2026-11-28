@@ -681,6 +681,70 @@ is `/people` and not `/users`.
 
 `npm run check:routes` enforces this, and `npm run build` runs it first.
 
+## Claude logins
+
+The team shares a few Claude subscription accounts. The **Claude logins** page
+(`/shared-logins`) shows one card per account with its session and weekly
+usage, where it is signed in and who used it last.
+
+- The page starts **hidden from the team**. The flag is in the database
+  (`claude_relay_state.team_visible`, false after the migration), so showing
+  it needs no deploy. While hidden, people who are not admins get 404 from the
+  people endpoints (`/claude/accounts`, hold, release, signed-in, reveal) and
+  see no nav link; admins use everything; the machine endpoints and the
+  watcher keep running. An admin presses **Show to the team** on the page
+  (or **Hide from the team** later): `PUT /claude/visibility {"visible": bool}`,
+  browser login only, recorded in `claude_audit` as `show` / `hide`.
+  `GET /claude/visibility` tells any signed-in person `{"visible": bool}`;
+  the web app shows the link by it.
+- Under each usage bar the card says when that limit resets, in your local
+  time and as a distance: "Resets Sat 29 Nov, 15:00 (in 20 h)", for the
+  5-hour session and for the week. After the reset time passes it says
+  "Reset; new usage not checked yet" until the next usage push; with no reset
+  time it says nothing. A line under the page title names the next weekly
+  reset among the accounts you see.
+- **Use this account** holds it for `CLAUDE_HOLD_MINUTES` (5). Nobody else
+  can hold it meanwhile; taking another account lets go of the first.
+- The person then asks Claude for a login email. The account owner's Gmail
+  forwards Anthropic mail to a relay mailbox, and a Google Apps Script there
+  posts each email to `POST /claude/ingest`. The code or link shows only to
+  the person holding the account when it arrived (behind a **Show** button
+  that is logged). With no hold, only admins see it.
+- **I'm signed in** ends the hold and records the sign-in; it also works just
+  after the hold ended, until someone else takes the account.
+- The relay runs a minute or two behind. An email that lands after the hold
+  ended still goes to it within `CLAUDE_LATE_MINUTES` (3), unless the person
+  let go or someone else took the account; an email dated before a hold began
+  never goes to that hold. A running hold gets at least 2 more minutes when an
+  email arrives. **More time** stops at `CLAUDE_HOLD_MAX_MINUTES` (15).
+- The page marks a **suggested** account (free, most room: weekly first, then
+  session; stale or unknown usage counts as fuller) and warns at 80%. A limit
+  whose reset time passed counts as 0; usage older than
+  `CLAUDE_USAGE_STALE_HOURS` (6) shows greyed.
+- Browser notifications (asked on the first hold): the login email arrived,
+  the hold ends in a minute, and an account you chose **Tell me when free** on
+  is free. The page keeps checking in a hidden tab while you wait.
+- The relay checks in at `POST /claude/heartbeat` every 5 minutes. A watcher
+  thread (`CLAUDE_WATCH`, every minute) alerts admins when it is silent for
+  `CLAUDE_RELAY_SILENT_MINUTES` (15) and when an account's last two holds got
+  no email; ingest alerts on a login email with no hold and on an email the
+  relay could not read (`parser_miss`). Alerts show on the page for admins and
+  go to Telegram when `CLAUDE_ALERT_TELEGRAM_TOKEN` and `_CHAT` are set. Every
+  member sees a banner while the relay is silent.
+- **Recent holds** says what happened on each: signed in, opened the code
+  without confirming, code not opened, or no email came.
+- Accounts are `team` (people with the member or lead role) or `admin`
+  (admins only); admins add them with `PUT /claude/accounts/{name}`.
+- An admin's hold shows to others as "busy" with no name and stays out of the
+  history.
+- `POST /claude/status` takes usage and login ends from a job on a machine
+  that holds the logins.
+- Both machine endpoints check `X-Relay-Signature: sha256=<HMAC-SHA256 of the
+  raw body>` with `CLAUDE_RELAY_SECRET`, refuse a `sent_at` older than 10
+  minutes, and answer 404 until the secret is set. Relayed emails are deleted
+  after `CLAUDE_ITEM_HOURS` (24). No owner email addresses are stored: the
+  relay sends short names (`a1`, `a2`, ...).
+
 ## Configuration
 
 Backend settings come from the environment (or a `backend/.env` file):
@@ -699,6 +763,9 @@ Backend settings come from the environment (or a `backend/.env` file):
 | `LOGS_GRAFANA_URL` / `LOGS_LOKI_UID` / `LOGS_GRAFANA_TOKEN` | empty | Grafana base URL, Loki datasource UID, Viewer service-account token; logs stay off until all three are set |
 | `LOGS_CF_CLIENT_ID` / `LOGS_CF_CLIENT_SECRET` | empty | Cloudflare Access service token, when Grafana sits behind Access |
 | `LOGS_RATE_PER_MINUTE` / `LOGS_TIMEOUT_SECONDS` / `LOGS_MAX_BYTES` | `30` / `20` / `8000000` | Log queries per person per minute, Loki timeout, largest answer read |
+| `CLAUDE_RELAY_SECRET` | empty | Signs `/claude/ingest` and `/claude/status`; both answer 404 while empty |
+| `CLAUDE_ALERT_TELEGRAM_TOKEN` / `CLAUDE_ALERT_TELEGRAM_CHAT` | empty | Where relay alerts go; page only while empty |
+| `CLAUDE_HOLD_MINUTES` / `CLAUDE_CODE_MINUTES` / `CLAUDE_ITEM_HOURS` | `5` / `10` / `24` | Hold length, when a code shows as expired, when relayed emails are deleted |
 
 ## Deployment
 
