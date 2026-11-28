@@ -75,7 +75,7 @@ export const BOARD_COLUMNS = [
   { key: 'done', label: 'Done', statuses: ['done'] },
 ]
 
-const ALLOWED_TRANSITIONS = {
+export const ALLOWED_TRANSITIONS = {
   proposed: ['backlog', 'to_do', 'dropped'],
   backlog: ['to_do', 'dropped'],
   to_do: ['in_progress', 'backlog', 'dropped'],
@@ -87,10 +87,10 @@ const ALLOWED_TRANSITIONS = {
   dropped: [],
 }
 
-const PARKABLE = new Set(['backlog', 'to_do', 'in_progress', 'in_review'])
-const PARKING = new Set(['blocked', 'needs_confirm'])
-const CLOSED = new Set(['done', 'dropped'])
-const LEADER_ONLY_TARGETS = new Set(['done', 'dropped'])
+export const PARKABLE = new Set(['backlog', 'to_do', 'in_progress', 'in_review'])
+export const PARKING = new Set(['blocked', 'needs_confirm'])
+export const CLOSED = new Set(['done', 'dropped'])
+export const LEADER_ONLY_TARGETS = new Set(['done', 'dropped'])
 export const LEADER_ONLY_MOVES = new Set([
   'proposed>backlog',
   'proposed>to_do',

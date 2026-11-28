@@ -73,6 +73,8 @@ npm run check:routes               # client routes vs API paths (also runs on bu
 npm test                           # node --test: the move reasons (src/lib/moveReasons.test.js)
 ```
 
+`npm test` also compares the frontend move rules with `frontend/src/lib/moveRules.server.json`, the server's rules as data; after a change in `transitions.py`, regenerate it with `cd backend && .venv/bin/python export_move_rules.py` (pytest fails while it is stale).
+
 ---
 
 ## Roles
