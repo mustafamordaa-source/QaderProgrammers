@@ -382,9 +382,9 @@ export default function BoardPage() {
       if (isVersionConflict(err)) {
         // Reload first: a successful load clears errors, and this one must stay.
         await load()
-        setError('Someone changed this task while you were looking. The board has been reloaded; try again.')
+        setError(`${taskKey(task.id)} changed while you were looking. The board has been reloaded; check it and try again.`)
       } else {
-        setError(err.message)
+        setError(`${taskKey(task.id)} did not move: ${err.message} Open the task to fix it.`)
       }
     }
   }

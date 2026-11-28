@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import BoardScroller from './BoardScroller'
 import { CardList, CollapsedStrip, ColumnHeader, ColumnMore, zoneClass } from './BoardColumn'
 import {
@@ -49,6 +49,14 @@ export default function KanbanBoard({
   const [dragging, setDragging] = useState(null)
   const [hovered, setHovered] = useState(null)
   const [activeIndex, setActiveIndex] = useState(0)
+  // The reason of the last refused drop: it stays a few seconds after the drag ends.
+  const [refused, setRefused] = useState(null)
+  const lastOver = useRef(null)
+  useEffect(() => {
+    if (!refused) return undefined
+    const timer = setTimeout(() => setRefused(null), 9000)
+    return () => clearTimeout(timer)
+  }, [refused])
   const scrollRef = useRef(null)
   const isLead = hasLeadRights(user)
 
@@ -101,11 +109,20 @@ export default function KanbanBoard({
   }
 
   function endDrag() {
+    // The browser fires dragleave before dragend, so read the column the card
+    // was over a moment ago instead of `hovered`.
+    const over = lastOver.current
+    lastOver.current = null
+    const key = over && Date.now() - over.at < 700 ? over.key : null
+    const column = dragging && key ? columns.find((c) => c.key === key) : null
+    const text = column ? dropBlockReason(column, dragging, draggingTargets, user) : null
+    if (text) setRefused({ text, taskId: dragging.id })
     setDragging(null)
     setHovered(null)
   }
 
   function handleDragStart(event, task) {
+    setRefused(null)
     setDragging(task)
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', String(task.id))
@@ -117,6 +134,7 @@ export default function KanbanBoard({
       onDragOver: (event) => {
         if (!dragging) return
         setHovered(column.key)
+        lastOver.current = { key: column.key, at: Date.now() }
         if (!target) return
         event.preventDefault()
         event.dataTransfer.dropEffect = 'move'
@@ -295,6 +313,27 @@ export default function KanbanBoard({
           }`}
         >
           {dragLine.text}
+        </p>
+      )}
+      {!dragLine?.text && refused && (
+        <p className="pointer-events-auto flex max-w-lg flex-wrap items-center justify-center gap-2 rounded-lg border border-critical/40 bg-surface px-3 py-1.5 text-center text-xs font-medium text-critical shadow-lg">
+          <span>
+            #{refused.taskId} did not move. {refused.text}
+          </span>
+          <button
+            type="button"
+            className="rounded-md border border-critical/40 px-2 py-0.5 text-ink hover:bg-surface-raised"
+            onClick={() => {
+              const task = tasks.find((item) => item.id === refused.taskId)
+              setRefused(null)
+              if (task) onOpenTask(task)
+            }}
+          >
+            Open the task
+          </button>
+          <button type="button" aria-label="Dismiss message" className="px-1 text-ink-muted hover:text-ink" onClick={() => setRefused(null)}>
+            ✕
+          </button>
         </p>
       )}
     </div>

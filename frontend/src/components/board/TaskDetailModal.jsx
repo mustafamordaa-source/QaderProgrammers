@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Modal from '../Modal'
 import { api, isVersionConflict } from '../../api/client'
@@ -22,8 +22,10 @@ import {
   taskLink,
 } from '../../lib/constants'
 import { isOverdue } from '../../lib/format'
+import { refusalFix } from '../../lib/moveReasons'
 import CreateTaskModal from './CreateTaskModal'
 import StatusActions from './detail/StatusActions'
+import FixAction from './detail/FixAction'
 import LinksTab from './detail/LinksTab'
 import OverviewTab from './detail/OverviewTab'
 import CriteriaTab from './detail/CriteriaTab'
@@ -113,6 +115,16 @@ export default function TaskDetailModal({
   const [notice, setNotice] = useState(initialNotice)
   const [busy, setBusy] = useState(false)
   const [creatingSubtask, setCreatingSubtask] = useState(false)
+  // Where a "fix it" button sends the reader: { criterion, nonce }.
+  const [focus, setFocus] = useState(null)
+  const tabsRef = useRef(null)
+
+  /** Open a tab from a reason's next step; `criterion` opens that criterion's form. */
+  function showTab(key, { criterion = null } = {}) {
+    setTab(key)
+    setFocus({ criterion, nonce: Date.now() })
+    tabsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
 
   const isLead = hasLeadRights(user)
   const isReadOnly = isReadOnlyUser(user)
@@ -213,6 +225,7 @@ export default function TaskDetailModal({
     run,
     reload: refresh,
     openTask,
+    showTab,
     onOtherChanged,
     startSubtask: canCreate ? () => setCreatingSubtask(true) : null,
   }
@@ -275,8 +288,13 @@ export default function TaskDetailModal({
       <StatusActions ctx={ctx} />
 
       {error && (
-        <p role="alert" dir="auto" className="mt-4 rounded-lg border border-critical/40 px-3 py-2 text-sm text-critical">
-          {error}
+        <p
+          role="alert"
+          dir="auto"
+          className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-critical/40 px-3 py-2 text-sm text-critical"
+        >
+          <span>{error}</span>
+          <FixAction fix={refusalFix(error, task)} ctx={ctx} />
         </p>
       )}
       {notice && (
@@ -285,14 +303,17 @@ export default function TaskDetailModal({
         </p>
       )}
 
-      <div role="tablist" aria-label="Task sections" className="mt-5 flex flex-wrap gap-1 border-b border-hairline">
+      <div ref={tabsRef} role="tablist" aria-label="Task sections" className="mt-5 flex flex-wrap gap-1 border-b border-hairline">
         {TABS.map(({ key, label }) => (
           <button
             key={key}
             type="button"
             role="tab"
             aria-selected={tab === key}
-            onClick={() => setTab(key)}
+            onClick={() => {
+              setTab(key)
+              setFocus(null)
+            }}
             className={`-mb-px border-b-2 px-3 py-2 text-sm transition ${
               tab === key
                 ? 'border-series1 font-medium text-ink'
@@ -309,7 +330,9 @@ export default function TaskDetailModal({
 
       <div role="tabpanel" className="pt-4">
         {tab === 'overview' && <OverviewTab ctx={ctx} />}
-        {tab === 'criteria' && <CriteriaTab ctx={ctx} criteria={criteria} />}
+        {tab === 'criteria' && (
+          <CriteriaTab key={focus?.nonce ?? 'criteria'} ctx={ctx} criteria={criteria} focusCriterion={focus ? focus.criterion : undefined} />
+        )}
         {tab === 'links' && <LinksTab ctx={ctx} />}
         {tab === 'discussion' && <DiscussionTab ctx={ctx} comments={comments} />}
         {tab === 'docs' && <DocsTab ctx={ctx} initialSlug={initialDoc} />}

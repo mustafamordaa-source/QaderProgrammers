@@ -5,6 +5,7 @@ import TaskPicker from '../TaskPicker'
 import SplitForm from './SplitForm'
 import { LINK_KINDS, LINK_KIND_VERBS, SIDE_LABELS, isClosed } from '../../../lib/constants'
 import { formatDateTime } from '../../../lib/format'
+import { editBlockReason, splitBlockReason, subtaskBlockReason } from '../../../lib/moveReasons'
 import { linkButton, primaryButton, secondaryButton, sectionTitle, smallInputClass } from './ui'
 
 const LINK_HINTS = {
@@ -137,7 +138,7 @@ function RosterRow({ part, blockedBy, onOpen }) {
 }
 
 export default function LinksTab({ ctx }) {
-  const { task, isLead, isWorker, isReadOnly, closed, busy, run, openTask, startSubtask, onOtherChanged } = ctx
+  const { task, user, isLead, isWorker, isReadOnly, closed, busy, run, openTask, startSubtask, onOtherChanged } = ctx
   const children = task.children ?? []
   const links = task.links ?? []
   const openChildren = children.filter((child) => !isClosed(child.status)).length
@@ -147,6 +148,10 @@ export default function LinksTab({ ctx }) {
   const canSplit =
     !isReadOnly && !closed && !task.parent_id && task.status !== 'proposed' && (isLead || isWorker)
   const [splitting, setSplitting] = useState(false)
+  // One line on why an action is missing here. A subtask's own line sits under the list.
+  const subtaskWhy = canAddSubtask || task.parent_id ? null : subtaskBlockReason(task, user)
+  const splitWhy = canSplit || subtaskWhy || task.parent_id ? null : splitBlockReason(task, user)
+  const linkWhy = canEditLinks || closed ? null : editBlockReason(task, user)
 
   // TaskRef carries no blockers, so read the parts as list rows for theirs.
   const [blockersById, setBlockersById] = useState({})
@@ -218,6 +223,11 @@ export default function LinksTab({ ctx }) {
             )}
           </div>
         </div>
+        {(subtaskWhy || splitWhy) && (
+          <p className="mt-1.5 text-xs text-ink-muted">
+            {subtaskWhy ? `No new subtasks: ${subtaskWhy}` : `No split: ${splitWhy}`}
+          </p>
+        )}
         {splitting && <SplitForm ctx={ctx} onDone={() => setSplitting(false)} />}
         {children.length > 0 ? (
           <ul className="mt-1.5 divide-y divide-hairline rounded-lg border border-hairline">
@@ -275,6 +285,7 @@ export default function LinksTab({ ctx }) {
       </section>
 
       {canEditLinks && <AddLinkForm ctx={ctx} />}
+      {linkWhy && <p className="text-xs text-ink-muted">No new links: {linkWhy}</p>}
     </div>
   )
 }
