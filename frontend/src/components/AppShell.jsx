@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
+import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { initials } from '../lib/format'
 import { ROLE_LABELS } from '../lib/constants'
@@ -14,7 +16,24 @@ function navClass({ isActive }) {
 }
 
 export default function AppShell() {
-  const { user, logout, isLead, roles } = useAuth()
+  const { user, logout, isLead, isAdmin, roles } = useAuth()
+  // Shared Claude accounts: admins always; people with the member or lead role
+  // once an admin has shown the page to the team (the API decides which accounts).
+  const [claudeVisible, setClaudeVisible] = useState(false)
+  useEffect(() => {
+    if (isAdmin) return undefined
+    let live = true
+    api
+      .claudeVisibility()
+      .then((r) => live && setClaudeVisible(!!r?.visible))
+      .catch(() => {
+        /* no link when the hub cannot say */
+      })
+    return () => {
+      live = false
+    }
+  }, [isAdmin, user?.id])
+  const canUseClaude = isAdmin || (claudeVisible && (isLead || roles?.includes('member')))
 
   return (
     <NotificationsProvider>
@@ -36,6 +55,11 @@ export default function AppShell() {
               <NavLink to="/documents" className={navClass}>
                 Documents
               </NavLink>
+              {canUseClaude && (
+                <NavLink to="/shared-logins" className={navClass}>
+                  Claude logins
+                </NavLink>
+              )}
               <NavLink to="/metrics" className={navClass}>
                 {isLead ? 'Team KPIs' : 'My KPIs'}
               </NavLink>

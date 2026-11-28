@@ -139,6 +139,16 @@ const NOTIFICATION_EXPAND = 'task,thread'
 export const api = {
   login: (email, password) => request('/auth/login', { method: 'POST', body: { email, password } }),
   me: () => request('/auth/me'),
+
+  // Claude login sharing (page /shared-logins).
+  claudeAccounts: () => request('/claude/accounts'),
+  // Hidden from the team until an admin shows it; { visible }.
+  claudeVisibility: () => request('/claude/visibility'),
+  claudeSetVisibility: (visible) => request('/claude/visibility', { method: 'PUT', body: { visible } }),
+  claudeHold: (name) => request(`/claude/accounts/${encodeURIComponent(name)}/hold`, { method: 'POST' }),
+  claudeRelease: (name) => request(`/claude/accounts/${encodeURIComponent(name)}/release`, { method: 'POST' }),
+  claudeSignedIn: (name) => request(`/claude/accounts/${encodeURIComponent(name)}/signed-in`, { method: 'POST' }),
+  claudeReveal: (itemId) => request(`/claude/items/${itemId}/reveal`, { method: 'POST' }),
   // Active people who can be assigned work. `side` narrows to one "works on".
   programmers: (side) => request('/auth/users', { params: { role: 'member', side } }),
   // Every active person, for question addressees and name lookups.

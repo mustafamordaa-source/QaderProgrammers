@@ -49,6 +49,8 @@ def _relaxed_rate_limits(monkeypatch):
     monkeypatch.setattr(settings, "smtp_from", "")
     monkeypatch.setattr(settings, "email_sender", "off")
     monkeypatch.setattr(settings, "claim_sweeper", "off")
+    monkeypatch.setattr(settings, "claude_watch", "off")
+    monkeypatch.setattr(settings, "claude_alert_telegram_token", "")
     yield
     ratelimit.reset()
 
