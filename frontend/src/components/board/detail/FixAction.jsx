@@ -7,10 +7,10 @@ const fixButton =
 /**
  * The next step that goes with a reason from lib/moveReasons.js: open the
  * Criteria tab on the first open criterion, open the tasks in the way, claim
- * the task, start the hand-back, or reload.
+ * the task or start the hand-back.
  */
 export default function FixAction({ fix, ctx }) {
-  const { task, busy, run, showTab, openTask, reload } = ctx
+  const { task, busy, run, showTab, openTask } = ctx
   if (!fix) return null
 
   if (fix.kind === 'criteria') {
@@ -59,13 +59,6 @@ export default function FixAction({ fix, ctx }) {
   if (fix.kind === 'handback') {
     return (
       <button type="button" className={fixButton} onClick={() => showTab('discussion')}>
-        {fix.label}
-      </button>
-    )
-  }
-  if (fix.kind === 'reload') {
-    return (
-      <button type="button" className={fixButton} disabled={busy} onClick={() => reload()}>
         {fix.label}
       </button>
     )

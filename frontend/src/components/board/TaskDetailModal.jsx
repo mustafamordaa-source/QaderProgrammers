@@ -121,8 +121,10 @@ export default function TaskDetailModal({
 
   /** Open a tab from a reason's next step; `criterion` opens that criterion's form. */
   function showTab(key, { criterion = null } = {}) {
+    // Only the Criteria tab takes a focus, and only when it is not open yet:
+    // a remount would clear evidence someone is typing.
+    if (key === 'criteria' && tab !== 'criteria') setFocus({ criterion, nonce: Date.now() })
     setTab(key)
-    setFocus({ criterion, nonce: Date.now() })
     tabsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }
 

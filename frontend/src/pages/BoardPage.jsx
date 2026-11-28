@@ -384,7 +384,8 @@ export default function BoardPage() {
         await load()
         setError(`${taskKey(task.id)} changed while you were looking. The board has been reloaded; check it and try again.`)
       } else {
-        setError(`${taskKey(task.id)} did not move: ${err.message} Open the task to fix it.`)
+        const why = String(err.message ?? '').trim()
+        setError(`${taskKey(task.id)} did not move: ${why}${/[.!?]$/.test(why) ? '' : '.'} Open the task to fix it.`)
       }
     }
   }

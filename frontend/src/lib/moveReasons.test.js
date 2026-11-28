@@ -174,6 +174,13 @@ test('comment rules and labels', () => {
   assert.equal(commentRule('in_progress', 'in_review'), null)
   assert.equal(moveLabel(task({ status: 'in_review' }), 'done', true), 'Approve & close')
   assert.equal(moveLabel(task(), 'in_review', false), 'In review')
+  // Work claimed from the backlog goes back there: the button says so.
+  const claimed = (from) =>
+    task({ events: [{ id: 1, event_type: 'status_changed', from_status: from, to_status: 'in_progress', comment: 'Claimed' }] })
+  assert.equal(moveLabel(claimed('backlog'), 'to_do', false), 'Back to Backlog')
+  assert.equal(moveLabel(claimed('backlog'), 'to_do', true), 'To do')
+  assert.equal(moveLabel(claimed('to_do'), 'to_do', false), 'To do')
+  assert.equal(moveLabel(task(), 'to_do', false), 'To do')
 })
 
 test('blocked moves with one reason share one line', () => {
@@ -223,7 +230,7 @@ test('a server refusal maps to its next step', () => {
   assert.deepEqual(refusalFix('Subtasks still open: #21, #23').ids, [21, 23])
   assert.deepEqual(refusalFix('Blocked by open task #7. Finish or unlink it first.').ids, [7])
   assert.equal(refusalFix("Post a hand-back comment (kind 'handback') before moving the task to review.").kind, 'handback')
-  assert.equal(refusalFix('Task changed since you read it (your version 3, now 4). Read it again and retry.').kind, 'reload')
+  assert.equal(refusalFix('Task changed since you read it (your version 3, now 4). Read it again and retry.'), null)
   assert.equal(refusalFix('Evidence is required to mark a criterion met: the command and its result').kind, 'criteria')
   assert.equal(refusalFix('Something else'), null)
   assert.equal(refusalFix(null), null)

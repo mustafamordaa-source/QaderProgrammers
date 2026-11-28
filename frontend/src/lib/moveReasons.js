@@ -6,6 +6,7 @@
 // in the server's order. The server stays the judge: when it refuses a request,
 // show its own message (see refusalFix for the matching next step).
 import {
+  LEADER_ONLY_MOVES,
   STATUS_LABELS,
   claimableNow,
   hasLeadRights,
@@ -17,8 +18,6 @@ import {
   reachableTargets,
   taskIdList,
 } from './constants.js'
-
-const LEADER_ONLY_MOVES = new Set(['proposed>backlog', 'proposed>to_do', 'backlog>to_do', 'to_do>backlog'])
 
 const label = (status) => STATUS_LABELS[status] ?? status
 
@@ -48,6 +47,21 @@ export function commentRule(from, to) {
   return null
 }
 
+/**
+ * Where the claim that started this task took it from ('backlog' or 'to_do'),
+ * read from the task's events when it carries them. Mirrors _claim_origin.
+ */
+export function claimOrigin(task) {
+  const events = [...(task?.events ?? [])].sort((a, b) => (b.id ?? 0) - (a.id ?? 0))
+  for (const event of events) {
+    if (event.event_type === 'status_changed' && event.to_status === 'in_progress') {
+      const claimed = String(event.comment ?? '').startsWith('Claimed')
+      return claimed && ['backlog', 'to_do'].includes(event.from_status) ? event.from_status : null
+    }
+  }
+  return null
+}
+
 /** The words on a move button. */
 export function moveLabel(task, target, isLead) {
   if (isLead && task.status === 'in_review') {
@@ -55,6 +69,10 @@ export function moveLabel(task, target, isLead) {
     if (target === 'in_progress') return 'Send back to In progress'
   }
   if (target === 'dropped') return 'Drop…'
+  // The server sends work claimed from the backlog back there, not to To do.
+  if (!isLead && task.status === 'in_progress' && target === 'to_do' && claimOrigin(task) === 'backlog') {
+    return 'Back to Backlog'
+  }
   if (isParked(task.status) && target === (task.resume_status || 'to_do')) {
     return `Resume: ${label(target)}`
   }
@@ -241,6 +259,7 @@ export function columnBlockReason(column, task, user, canDrop) {
 /**
  * The next step that goes with a refusal the server sent, read from its
  * message: { kind, label, ids? } or null. The message itself is shown as is.
+ * A stale version needs no step: the task view reloads by itself.
  */
 export function refusalFix(message, task = null) {
   const text = String(message ?? '')
@@ -252,7 +271,6 @@ export function refusalFix(message, task = null) {
     return { kind: 'tasks', label: 'Open', ids }
   }
   if (/hand-back/i.test(text)) return { kind: 'handback', label: 'Write the hand-back' }
-  if (/task changed since you read it/i.test(text)) return { kind: 'reload', label: 'Reload the task' }
   return null
 }
 
