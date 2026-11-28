@@ -36,6 +36,7 @@ from app.schemas import (
     ApiTokenCreate,
     ApiTokenCreated,
     ApiTokenOut,
+    LogsAccessUpdate,
     PasswordReset,
     UserAdminOut,
     UserCreate,
@@ -254,6 +255,21 @@ def update_user(
             if token.revoked_at is None:
                 token.revoked_at = now
 
+    db.commit()
+    db.refresh(user)
+    return _to_admin_out(user, _open_task_counts(db))
+
+
+@router.put("/{user_id}/logs-access", response_model=UserAdminOut)
+def set_logs_access(
+    user_id: int,
+    payload: LogsAccessUpdate,
+    db: DbSession,
+    lead: User = Depends(require_leader),
+) -> UserAdminOut:
+    """Lead or admin: switch one account's platform log reading on or off."""
+    user = _get_user_or_404(db, user_id)
+    user.logs_access = payload.enabled
     db.commit()
     db.refresh(user)
     return _to_admin_out(user, _open_task_counts(db))

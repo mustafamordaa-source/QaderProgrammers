@@ -94,6 +94,8 @@ class UserOut(ORMModel):
     handle: str | None = None
     sides: list[Side] = []
     email_notifications: bool = True
+    # May read platform logs (members, leads, working bots; a lead can switch it off).
+    logs_access: bool = True
 
 
 class UserBrief(ORMModel):
@@ -156,6 +158,7 @@ class UserUpdate(_ProfileFields):
     is_active: bool | None = None
     # Bots only: let the bot work tasks like a member.
     can_work: bool | None = None
+    logs_access: bool | None = None
 
     @field_validator("name")
     @classmethod
@@ -166,6 +169,10 @@ class UserUpdate(_ProfileFields):
         if not v:
             raise ValueError("name must not be blank")
         return v
+
+
+class LogsAccessUpdate(BaseModel):
+    enabled: bool
 
 
 class PasswordReset(BaseModel):

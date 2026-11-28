@@ -101,6 +101,29 @@ class Settings(BaseSettings):
     # Task IDs in branch names and PR titles look like HUB-12.
     hub_id_prefix: str = "HUB"
 
+    # --- platform logs (Loki through Grafana) ---------------------------------
+    # The Logs page and `GET /logs` stay off until the URL, the Loki datasource
+    # UID and the Grafana token are set. Set them on the server, never here.
+    logs_grafana_url: str = ""
+    # UID of the Loki datasource in Grafana (Connections > Data sources > Loki).
+    logs_loki_uid: str = ""
+    # A Viewer service-account token from Grafana.
+    logs_grafana_token: str = ""
+    # Cloudflare Access service token, when Grafana sits behind Access.
+    logs_cf_client_id: str = ""
+    logs_cf_client_secret: str = ""
+    # Queries per person per minute, seconds before Loki gives up, and the
+    # largest answer read from Loki.
+    logs_rate_per_minute: int = 30
+    logs_timeout_seconds: int = 20
+    logs_max_bytes: int = 8_000_000
+    # How long the service list from Loki is kept.
+    logs_services_cache_seconds: int = 600
+
+    @property
+    def logs_configured(self) -> bool:
+        return bool(self.logs_grafana_url and self.logs_loki_uid and self.logs_grafana_token)
+
     @property
     def email_enabled(self) -> bool:
         return bool(self.smtp_host and self.smtp_from)

@@ -88,6 +88,13 @@ export default function UsersPage() {
     if (!isActive && row.id === currentUser.id) logout()
   }
 
+  // Leads and admins switch one account's log reading on or off.
+  async function toggleLogs(row) {
+    const updated = await api.setLogsAccess(row.id, row.logs_access === false)
+    replace(updated)
+    if (row.id === currentUser.id) await refreshUser()
+  }
+
   return (
     <>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -207,8 +214,18 @@ export default function UsersPage() {
                       {formatDate(row.created_at)}
                     </td>
                     <td className="px-4 py-3">
+                      <div className="flex flex-wrap justify-end gap-1.5">
+                        <button
+                          type="button"
+                          className={actionClass}
+                          aria-pressed={row.logs_access !== false}
+                          title="Platform logs on the Logs page and through qhub logs"
+                          onClick={() => toggleLogs(row).catch((err) => setError(err.message))}
+                        >
+                          {row.logs_access === false ? 'Logs: off' : 'Logs: on'}
+                        </button>
                       {isAdmin && (
-                        <div className="flex flex-wrap justify-end gap-1.5">
+                        <>
                           <button type="button" className={actionClass} onClick={() => setEditing(row)}>
                             Edit
                           </button>
@@ -244,8 +261,9 @@ export default function UsersPage() {
                               Reactivate
                             </button>
                           )}
-                        </div>
+                        </>
                       )}
+                      </div>
                     </td>
                   </tr>
                 )
