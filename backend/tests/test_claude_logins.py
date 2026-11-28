@@ -176,10 +176,10 @@ class TestStatus:
             "accounts": {
                 "a1": {
                     "session_pct": 41.6,
-                    "session_resets_at": "2026-11-28T18:00:00Z",
+                    "session_resets_at": _now_iso(3600),
                     "weekly_pct": 73,
-                    "weekly_resets_at": "2026-11-29T12:00:00Z",
-                    "logins": [{"host": "CS", "ends_at": "2026-12-27T10:00:00Z", "level": "ok"}],
+                    "weekly_resets_at": _now_iso(86400),
+                    "logins": [{"host": "CS", "ends_at": _now_iso(30 * 86400), "level": "ok"}],
                 },
                 "zz": {"weekly_pct": 5},
             },
