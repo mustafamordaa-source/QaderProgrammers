@@ -1,0 +1,967 @@
+{
+  "generated_by": "backend/export_move_rules.py (do not edit by hand)",
+  "statuses": [
+    "proposed",
+    "backlog",
+    "to_do",
+    "in_progress",
+    "in_review",
+    "blocked",
+    "needs_confirm",
+    "done",
+    "dropped"
+  ],
+  "allowed_transitions": {
+    "proposed": [
+      "backlog",
+      "to_do",
+      "dropped"
+    ],
+    "backlog": [
+      "to_do",
+      "dropped"
+    ],
+    "to_do": [
+      "backlog",
+      "in_progress",
+      "dropped"
+    ],
+    "in_progress": [
+      "to_do",
+      "in_review",
+      "dropped"
+    ],
+    "in_review": [
+      "in_progress",
+      "done",
+      "dropped"
+    ],
+    "blocked": [
+      "dropped"
+    ],
+    "needs_confirm": [
+      "dropped"
+    ],
+    "done": [],
+    "dropped": []
+  },
+  "parkable": [
+    "backlog",
+    "to_do",
+    "in_progress",
+    "in_review"
+  ],
+  "parking": [
+    "blocked",
+    "needs_confirm"
+  ],
+  "closed": [
+    "done",
+    "dropped"
+  ],
+  "leader_only_targets": [
+    "done",
+    "dropped"
+  ],
+  "leader_only_moves": [
+    "proposed>backlog",
+    "proposed>to_do",
+    "backlog>to_do",
+    "to_do>backlog"
+  ],
+  "cases": [
+    {
+      "status": "proposed",
+      "resume_status": null,
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "backlog",
+        "to_do",
+        "dropped"
+      ]
+    },
+    {
+      "status": "proposed",
+      "resume_status": null,
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "backlog",
+        "to_do",
+        "dropped"
+      ]
+    },
+    {
+      "status": "proposed",
+      "resume_status": null,
+      "role": "member",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "proposed",
+      "resume_status": null,
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "proposed",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "proposed",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "backlog",
+      "resume_status": null,
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "to_do",
+        "blocked",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "backlog",
+      "resume_status": null,
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "to_do",
+        "blocked",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "backlog",
+      "resume_status": null,
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "blocked",
+        "needs_confirm"
+      ]
+    },
+    {
+      "status": "backlog",
+      "resume_status": null,
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "backlog",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "backlog",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "to_do",
+      "resume_status": null,
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "backlog",
+        "in_progress",
+        "blocked",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "to_do",
+      "resume_status": null,
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "backlog",
+        "in_progress",
+        "blocked",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "to_do",
+      "resume_status": null,
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "in_progress",
+        "blocked",
+        "needs_confirm"
+      ]
+    },
+    {
+      "status": "to_do",
+      "resume_status": null,
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "to_do",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "to_do",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "in_progress",
+      "resume_status": null,
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "to_do",
+        "in_review",
+        "blocked",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "in_progress",
+      "resume_status": null,
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "to_do",
+        "in_review",
+        "blocked",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "in_progress",
+      "resume_status": null,
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "to_do",
+        "in_review",
+        "blocked",
+        "needs_confirm"
+      ]
+    },
+    {
+      "status": "in_progress",
+      "resume_status": null,
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "in_progress",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "in_progress",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "in_review",
+      "resume_status": null,
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "in_progress",
+        "blocked",
+        "needs_confirm",
+        "done",
+        "dropped"
+      ]
+    },
+    {
+      "status": "in_review",
+      "resume_status": null,
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "in_progress",
+        "blocked",
+        "needs_confirm",
+        "done",
+        "dropped"
+      ]
+    },
+    {
+      "status": "in_review",
+      "resume_status": null,
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "blocked",
+        "needs_confirm"
+      ]
+    },
+    {
+      "status": "in_review",
+      "resume_status": null,
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "in_review",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "in_review",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": null,
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "to_do",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": null,
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "to_do",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": null,
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "to_do",
+        "needs_confirm"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": null,
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "backlog",
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "backlog",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "backlog",
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "backlog",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "backlog",
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "backlog",
+        "needs_confirm"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "backlog",
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "backlog",
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "backlog",
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "to_do",
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "to_do",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "to_do",
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "to_do",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "to_do",
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "to_do",
+        "needs_confirm"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "to_do",
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "to_do",
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "to_do",
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_progress",
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "in_progress",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_progress",
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "in_progress",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_progress",
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "in_progress",
+        "needs_confirm"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_progress",
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_progress",
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_progress",
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_review",
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "in_review",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_review",
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "in_review",
+        "needs_confirm",
+        "dropped"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_review",
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "in_review",
+        "needs_confirm"
+      ]
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_review",
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_review",
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "blocked",
+      "resume_status": "in_review",
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": null,
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "to_do",
+        "blocked",
+        "dropped"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": null,
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "to_do",
+        "blocked",
+        "dropped"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": null,
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "to_do",
+        "blocked"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": null,
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "backlog",
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "backlog",
+        "blocked",
+        "dropped"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "backlog",
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "backlog",
+        "blocked",
+        "dropped"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "backlog",
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "backlog",
+        "blocked"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "backlog",
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "backlog",
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "backlog",
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "to_do",
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "to_do",
+        "blocked",
+        "dropped"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "to_do",
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "to_do",
+        "blocked",
+        "dropped"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "to_do",
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "to_do",
+        "blocked"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "to_do",
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "to_do",
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "to_do",
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_progress",
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "in_progress",
+        "blocked",
+        "dropped"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_progress",
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "in_progress",
+        "blocked",
+        "dropped"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_progress",
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "in_progress",
+        "blocked"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_progress",
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_progress",
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_progress",
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_review",
+      "role": "leader",
+      "worker": true,
+      "targets": [
+        "in_review",
+        "blocked",
+        "dropped"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_review",
+      "role": "leader",
+      "worker": false,
+      "targets": [
+        "in_review",
+        "blocked",
+        "dropped"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_review",
+      "role": "member",
+      "worker": true,
+      "targets": [
+        "in_review",
+        "blocked"
+      ]
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_review",
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_review",
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "needs_confirm",
+      "resume_status": "in_review",
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "done",
+      "resume_status": null,
+      "role": "leader",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "done",
+      "resume_status": null,
+      "role": "leader",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "done",
+      "resume_status": null,
+      "role": "member",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "done",
+      "resume_status": null,
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "done",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "done",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "dropped",
+      "resume_status": null,
+      "role": "leader",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "dropped",
+      "resume_status": null,
+      "role": "leader",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "dropped",
+      "resume_status": null,
+      "role": "member",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "dropped",
+      "resume_status": null,
+      "role": "member",
+      "worker": false,
+      "targets": []
+    },
+    {
+      "status": "dropped",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": true,
+      "targets": []
+    },
+    {
+      "status": "dropped",
+      "resume_status": null,
+      "role": "viewer",
+      "worker": false,
+      "targets": []
+    }
+  ]
+}
