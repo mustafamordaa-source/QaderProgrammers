@@ -387,8 +387,8 @@ is a channel on top:
 
 1. A person creates a token on **Settings** (browser login only, so a leaked
    token cannot mint more). Scopes: `tasks:read`, `tasks:write`,
-   `tasks:create`, `comments:write`, `claims`, `git:write`, `docs:write`
-   (bots: `tasks:propose`). Expiry is
+   `tasks:create`, `comments:write`, `claims`, `git:write`, `docs:write`,
+   `feedback:read`, `feedback:write` (bots: `tasks:propose`). Expiry is
    required, 90 days at most. Only a SHA-256 of the secret is stored.
 2. The agent sends `Authorization: Bearer qhub_...` and, on every write,
    `X-Agent: <agent name>`. Everything it writes is marked `actor_kind=agent`
@@ -505,6 +505,10 @@ comment, timestamp, actor_kind, agent_name, token_id, data
 
 **comments**, **task_criteria**, **git_links**, **api_tokens**: see
 `backend/app/models.py`.
+
+**feedback**, **feedback_votes**, **feedback_comments**, **feedback_settings**:
+the feedback board (see "Feedback"). A notification points at a task or at a
+feedback post (`notifications.task_id` or `notifications.feedback_id`).
 
 `task_events` is append-only: SQLite triggers refuse UPDATE and DELETE. It is
 the sole input to every KPI. The KPI layer reads five event types:
@@ -640,6 +644,15 @@ GET    /logs                        platform logs: ?env=prod|staging ?service ?l
 GET    /logs/services               services to filter by (groups, then containers)
 GET    /logs/queries                admin: the latest log reads
 PUT    /users/{id}/logs-access      lead: {enabled} switches one account's log reading
+GET    /feedback                    posts: ?state=open|done|declined|all ?status ?type ?area ?for_me ?mine ?q ?sort=votes|new|answered
+POST   /feedback                    post: {title, body, type, area, for}; answers `similar` open posts
+GET    /feedback/similar?q=         open posts that look like this title
+GET    /feedback/{id}               one post with replies and voters (12 or F-12)
+PATCH  /feedback/{id}               author: text while new, close own; lead: status, reason, duplicate_of, task_id, area, for
+POST   /feedback/{id}/vote          your "+1" (people only); DELETE takes it back
+POST   /feedback/{id}/comments      reply: {body}
+POST   /feedback/{id}/task          lead: make a task from the post and link the two
+GET    /feedback/visibility         {visible}; PUT {visible} (admin, browser only)
 GET    /kpi/team   /kpi/me   /kpi/programmer/{id}
 GET    /health
 ```
@@ -681,9 +694,9 @@ frontend/
 
 ### Client routes vs API paths
 
-The client routes are `/login`, `/board`, `/inbox`, `/documents`, `/guide`, `/metrics`, `/people`, `/server-logs` and `/settings`. None of them
+The client routes are `/login`, `/board`, `/inbox`, `/documents`, `/guide`, `/metrics`, `/people`, `/server-logs`, `/shared-logins`, `/team-feedback` and `/settings`. None of them
 may share a prefix with an API path (`/auth`, `/tasks`, `/users`, `/kpi`, `/logs`,
-`/health`), because the Vite dev proxy matches by prefix: a client route named
+`/claude`, `/feedback`, `/health`), because the Vite dev proxy matches by prefix: a client route named
 after an API prefix gets handed to the backend on any hard page load — a
 refresh, a pasted link, a bookmark — while clicking through the app still works.
 That is why the metrics page is `/metrics` and not `/kpi`, and the people page
@@ -754,6 +767,56 @@ usage, where it is signed in and who used it last.
   minutes, and answer 404 until the secret is set. Relayed emails are deleted
   after `CLAUDE_ITEM_HOURS` (24). No owner email addresses are stored: the
   relay sends short names (`a1`, `a2`, ...).
+
+## Feedback
+
+The **Feedback** page (`/team-feedback`) is where the team and its agents post
+a suggestion, a bug, a request or a question about the platform, the hub or
+the way we work. Everyone reads every post and its answer, so the same thing
+is asked once. It sits next to the board because most posts never become
+work: a post has votes and a thread, and no claim, criteria or points.
+
+- The page starts **hidden from the team**. The flag is in the database
+  (`feedback_settings.team_visible`, false after the migration). While hidden,
+  only admins see the link and use the API; everyone else gets 404. An admin
+  presses **Show to the team** on the page (or **Hide from the team** later):
+  `PUT /feedback/visibility {"visible": bool}`, browser login only.
+  `GET /feedback/visibility` tells any signed-in person `{"visible": bool}`.
+  Nobody outside the admins gets a notification about the board while it is
+  hidden.
+- **A post**: title, text (Markdown), type (`suggestion`, `bug`, `request`,
+  `question`), optional area, optional "for" person, status. Left empty, "for"
+  means the admins. IDs read `F-12`, apart from `HUB-12` tasks.
+- **Statuses**: `new`, `seen`, `planned`, `done`, `declined`, `duplicate`.
+  `planned` means a task exists. Declining needs a reason. A post turns `seen`
+  when a lead or its "for" person replies.
+- **Who does what**: everyone with an account reads; members, leads and admins
+  post, reply and vote; a viewer only reads. Leads and admins set the status,
+  the area and the "for" person. The author edits the text while the post is
+  new and may close their own post as done or withdraw it.
+- **Votes**: one "+1" per person. Agents and bots do not vote.
+- **Similar posts**: `GET /feedback/similar?q=` scores open posts against a
+  title with the same scoring as tasks; the form shows them while you type and
+  `POST /feedback` answers them in `similar`. Nothing is refused.
+- **Duplicates**: a lead sets `duplicate` with `duplicate_of`; the votes move
+  to the post that is kept, once per person. A chain lands on the last post.
+- **Make a task** (leads): `POST /feedback/{id}/task` builds the task through
+  the same code as `POST /tasks`, so the kind's required headings, the text
+  checks, the duplicate check and the event log all apply. The kind comes from
+  the type (bug: bug; suggestion and request: feature; question: chore) and
+  can be changed. The post becomes `planned`, the task shows **From feedback
+  F-n** (`tasks.from_feedback_id`), and each links to the other. A lead can
+  link an existing task instead with `PATCH /feedback/{id} {"task_id": n}`.
+- **Agents**: a token with `feedback:read` reads the board (it does not need
+  `tasks:read` for that) and one with `feedback:write` posts and replies; the
+  post shows the agent's name. New personal tokens hold both. A bot holds them
+  only when an admin ticks them on its token.
+- **Notifications**: a new post goes to its "for" person (or the admins) and
+  the leads; a reply or a status change goes to the author and the voters;
+  `@handle` notifies as on tasks. Nobody hears about their own action and a
+  bot hears only when tagged. These rows carry `feedback_id` and no task
+  (`notifications.task_id` is nullable since migration 0016) and join the same
+  email batches. Kinds: `feedback_new`, `feedback_reply`, `feedback_status`.
 
 ## Configuration
 

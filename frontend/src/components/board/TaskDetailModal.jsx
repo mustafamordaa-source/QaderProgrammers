@@ -21,6 +21,7 @@ import {
   taskKey,
   taskLink,
 } from '../../lib/constants'
+import { feedbackKey, feedbackPath } from '../../lib/feedback'
 import { isOverdue } from '../../lib/format'
 import { refusalFix } from '../../lib/moveReasons'
 import CreateTaskModal from './CreateTaskModal'
@@ -256,6 +257,14 @@ export default function TaskDetailModal({
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         <StatusBadge status={task.status} />
         <KindBadge kind={task.kind} />
+        {task.from_feedback_id && (
+          <a
+            href={feedbackPath(task.from_feedback_id)}
+            className="inline-flex items-center rounded-full border border-hairline px-2 py-0.5 text-[11px] font-medium text-ink-secondary hover:text-ink"
+          >
+            From feedback {feedbackKey(task.from_feedback_id)}
+          </a>
+        )}
         <BlockedBadge ids={task.blocked_by} />
         {task.children_total > 0 && (
           <span className="tabular inline-flex items-center rounded-full border border-hairline px-2 py-0.5 text-[11px] font-medium text-ink-secondary">

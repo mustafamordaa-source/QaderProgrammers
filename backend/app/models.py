@@ -421,6 +421,9 @@ class Task(Base):
     kind: Mapped[TaskKind] = mapped_column(
         _str_enum(TaskKind, "task_kind"), default=TaskKind.task, nullable=False
     )
+    # The feedback post a lead made this task from (Feedback.task_id points
+    # back). No foreign key: the two tables would otherwise depend on each other.
+    from_feedback_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Subtasks: two levels only (a parent cannot itself have a parent).
     parent_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"), nullable=True, index=True)
     # Same fingerprint, same problem: creating it again while one is open adds
@@ -814,6 +817,11 @@ class NotifyKind(str, enum.Enum):
     # From the hub itself: an idle claim, and a claim it freed.
     claim_idle = "claim_idle"
     claim_freed = "claim_freed"
+    # The feedback board: a new post, a reply, a status change. These rows
+    # carry `feedback_id` and no task.
+    feedback_new = "feedback_new"
+    feedback_reply = "feedback_reply"
+    feedback_status = "feedback_status"
 
 
 # What a person gets by email unless they change it. Leads also get
@@ -824,6 +832,7 @@ AUDIENCES: tuple[str, ...] = ("students", "teachers", "parents", "managers", "ad
 
 DEFAULT_EMAIL_KINDS: tuple[str, ...] = (
     "assigned", "question", "answered", "mention", "rejected", "review", "proposal",
+    "feedback_new", "feedback_reply", "feedback_status",
 )
 
 
@@ -835,7 +844,9 @@ class Notification(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
-    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), nullable=False)
+    # One of the two is set: the task, or the feedback post, the row is about.
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"), nullable=True)
+    feedback_id: Mapped[int | None] = mapped_column(ForeignKey("feedback.id"), nullable=True, index=True)
     # The comment that caused it (question, answer, mention), so an agent can
     # reply to exactly that comment.
     comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id"), nullable=True)
@@ -860,7 +871,8 @@ class Notification(Base):
 
     user: Mapped[User] = relationship(foreign_keys=[user_id], lazy="joined")
     actor: Mapped[User | None] = relationship(foreign_keys=[actor_id], lazy="joined")
-    task: Mapped[Task] = relationship(lazy="joined")
+    task: Mapped[Task | None] = relationship(lazy="joined")
+    feedback: Mapped["Feedback | None"] = relationship(lazy="joined", foreign_keys=[feedback_id])
 
 
 class Area(Base):
@@ -1037,3 +1049,114 @@ class ClaudeAudit(Base):
     action: Mapped[str] = mapped_column(String(20), nullable=False)
     item_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+# --- Feedback board -------------------------------------------------------------
+
+
+class FeedbackType(str, enum.Enum):
+    suggestion = "suggestion"
+    bug = "bug"
+    request = "request"
+    question = "question"
+
+
+class FeedbackStatus(str, enum.Enum):
+    new = "new"
+    seen = "seen"
+    # A task exists for it (`Feedback.task_id`).
+    planned = "planned"
+    done = "done"
+    declined = "declined"
+    duplicate = "duplicate"
+
+
+FEEDBACK_OPEN: frozenset[FeedbackStatus] = frozenset(
+    {FeedbackStatus.new, FeedbackStatus.seen, FeedbackStatus.planned}
+)
+
+
+class Feedback(Base):
+    """A suggestion, bug, request or question anyone on the team (or an agent)
+    posts. Everyone reads every post and its answer. A lead can turn one into
+    a task; the two then point at each other."""
+
+    __tablename__ = "feedback"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    type: Mapped[FeedbackType] = mapped_column(_str_enum(FeedbackType, "feedback_type"), nullable=False)
+    status: Mapped[FeedbackStatus] = mapped_column(
+        _str_enum(FeedbackStatus, "feedback_status"), default=FeedbackStatus.new, nullable=False, index=True
+    )
+    # Why it was declined, or a note on any other status.
+    status_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    area_id: Mapped[int | None] = mapped_column(ForeignKey("areas_list.id"), nullable=True)
+    # Who should answer. None: the admins.
+    for_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    actor_kind: Mapped[ActorKind] = mapped_column(
+        _str_enum(ActorKind, "feedback_actor_kind"), default=ActorKind.human, nullable=False
+    )
+    agent_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("feedback.id"), nullable=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"), nullable=True)
+    votes_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    comments_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # The newest reply, for the "recently answered" sort.
+    last_reply_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    author: Mapped[User] = relationship(foreign_keys=[author_id], lazy="joined")
+    for_user: Mapped[User | None] = relationship(foreign_keys=[for_user_id], lazy="joined")
+    area: Mapped[Area | None] = relationship(lazy="joined")
+    task: Mapped[Task | None] = relationship(foreign_keys=[task_id], lazy="joined")
+    comments: Mapped[list["FeedbackComment"]] = relationship(
+        back_populates="feedback", order_by="FeedbackComment.id", lazy="select"
+    )
+    votes: Mapped[list["FeedbackVote"]] = relationship(back_populates="feedback", lazy="select")
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"<Feedback F-{self.id} {self.status.value!r} {self.title!r}>"
+
+
+class FeedbackVote(Base):
+    """One "+1" per person per post."""
+
+    __tablename__ = "feedback_votes"
+
+    feedback_id: Mapped[int] = mapped_column(ForeignKey("feedback.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    feedback: Mapped[Feedback] = relationship(back_populates="votes")
+    user: Mapped[User] = relationship(lazy="joined")
+
+
+class FeedbackComment(Base):
+    __tablename__ = "feedback_comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    feedback_id: Mapped[int] = mapped_column(ForeignKey("feedback.id"), nullable=False, index=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    actor_kind: Mapped[ActorKind] = mapped_column(
+        _str_enum(ActorKind, "feedback_comment_actor_kind"), default=ActorKind.human, nullable=False
+    )
+    agent_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    feedback: Mapped[Feedback] = relationship(back_populates="comments")
+    author: Mapped[User] = relationship(lazy="joined")
+
+
+class FeedbackSettings(Base):
+    """One row. The board is hidden from the team until an admin shows it
+    (PUT /feedback/visibility)."""
+
+    __tablename__ = "feedback_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_visible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

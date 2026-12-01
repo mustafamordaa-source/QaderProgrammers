@@ -41,6 +41,9 @@ KIND_TEXT: dict[NotifyKind, str] = {
     NotifyKind.proposal: "proposed a task",
     NotifyKind.claim_idle: "reminds you about an idle claim",
     NotifyKind.claim_freed: "freed an idle claim",
+    NotifyKind.feedback_new: "posted feedback",
+    NotifyKind.feedback_reply: "replied on feedback",
+    NotifyKind.feedback_status: "changed the status of feedback",
 }
 
 last_error: str | None = None
@@ -82,9 +85,29 @@ def _status_line(task) -> str:
     return " · ".join(bits)
 
 
+def _visible(db, n: Notification, user: User) -> bool:
+    """May `user` still read what this row is about?"""
+    if n.feedback_id is not None:
+        from app.routers.feedback import can_see
+
+        return n.feedback is not None and can_see(db, user)
+    from app.routers.tasks import _can_see
+
+    return n.task is not None and _can_see(n.task, user)
+
+
+def _feedback_line(n: Notification) -> str:
+    post = n.feedback
+    return f"{post.type.value} · {post.status.value}"
+
+
+def _feedback_url(n: Notification) -> str:
+    return f"{settings.hub_base_url.rstrip('/')}/team-feedback?f={n.feedback_id}"
+
+
 def _replies_to(n: Notification) -> str | None:
     """'@sara: first words…' for the comment this one answers, if any."""
-    if not n.comment_id:
+    if not n.comment_id or n.task is None:
         return None
     comment = next((c for c in n.task.comments if c.id == n.comment_id), None)
     if comment is None or not comment.parent_id:
@@ -103,7 +126,10 @@ def _kind_text(n: Notification) -> str:
 def compose(user: User, rows: list[Notification]) -> tuple[str, str]:
     """Subject and plain-text body (see compose_html for the HTML part)."""
     base = settings.hub_base_url.rstrip("/")
-    if len(rows) == 1:
+    if len(rows) == 1 and rows[0].feedback_id is not None:
+        n = rows[0]
+        subject = f"[Team hub] {_who(n)} {_kind_text(n)}: F-{n.feedback_id} {n.feedback.title}"[:180]
+    elif len(rows) == 1:
         n = rows[0]
         title = "" if n.task.restricted else f" {n.task.title}"
         subject = f"[Team hub] {_who(n)} {_kind_text(n)}: HUB-{n.task_id}{title}"[:180]
@@ -111,6 +137,14 @@ def compose(user: User, rows: list[Notification]) -> tuple[str, str]:
         subject = f"[Team hub] {len(rows)} updates for you"
     lines = [f"Hi {user.name},", ""]
     for n in rows:
+        if n.feedback_id is not None:
+            lines.append(f"- {_who(n)} {_kind_text(n)} F-{n.feedback_id}: {n.feedback.title}")
+            lines.append(f"  {_feedback_line(n)}")
+            if n.text:
+                lines += ["  > " + line for line in n.text.splitlines() or [""]]
+            lines.append(f"  {_feedback_url(n)}")
+            lines.append("")
+            continue
         task = n.task
         if task.restricted:
             lines.append(f"- {_who(n)} {_kind_text(n)} on HUB-{task.id}")
@@ -140,6 +174,18 @@ def compose_html(user: User, rows: list[Notification]) -> str:
     parts = [f'<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;max-width:640px">',
              f"<p>Hi {escape(user.name)},</p>"]
     for n in rows:
+        if n.feedback_id is not None:
+            parts.append('<div style="border:1px solid #e5e7eb;border-radius:8px;padding:12px;margin:12px 0">')
+            parts.append(f"<p style=\"margin:0 0 4px\"><b>{escape(_who(n))}</b> {escape(_kind_text(n))} "
+                         f'<b>F-{n.feedback_id}</b>: <span dir="auto">{escape(n.feedback.title)}</span></p>')
+            parts.append(f'<p style="margin:0 0 8px;color:#6b7280;font-size:12px">{escape(_feedback_line(n))}</p>')
+            if n.text:
+                parts.append('<blockquote dir="auto" style="margin:0 0 8px;padding:6px 10px;border-left:3px solid #d1d5db;'
+                             f'white-space:pre-wrap">{escape(n.text)}</blockquote>')
+            parts.append(f'<a href="{escape(_feedback_url(n))}" style="display:inline-block;padding:6px 12px;'
+                         'background:#2563eb;color:#fff;border-radius:6px;text-decoration:none">Open the post</a>')
+            parts.append("</div>")
+            continue
         task = n.task
         parts.append('<div style="border:1px solid #e5e7eb;border-radius:8px;padding:12px;margin:12px 0">')
         title = "" if task.restricted else f': <span dir="auto">{escape(task.title)}</span>'
@@ -206,9 +252,7 @@ def run_once(now=None, session_factory=None) -> int:
                 continue
             if _sent_since(db, now - timedelta(hours=1), user.id) >= settings.email_max_per_user_hour:
                 continue
-            from app.routers.tasks import _can_see
-
-            hidden = [n for n in rows if not _can_see(n.task, user)]
+            hidden = [n for n in rows if not _visible(db, n, user)]
             for n in hidden:
                 n.email_state = "skipped"
             rows = [n for n in rows if n not in hidden][:25]

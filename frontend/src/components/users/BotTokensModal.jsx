@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import Modal from '../Modal'
 import { api } from '../../api/client'
-import { BOT_SCOPES, TOKEN_MAX_DAYS, WORKER_BOT_EXTRA_SCOPES, isWorkerBot } from '../../lib/constants'
+import {
+  BOT_OPTIONAL_SCOPES,
+  BOT_SCOPES,
+  TOKEN_MAX_DAYS,
+  WORKER_BOT_EXTRA_SCOPES,
+  isWorkerBot,
+} from '../../lib/constants'
 import { formatDateTime } from '../../lib/format'
 import { NewTokenPanel, TOKEN_STATE_STYLES, tokenState } from '../TokenParts'
 
@@ -12,7 +18,9 @@ const inputClass =
  *  limited to the three the server allows; a bot that works tasks may also
  *  hold the member scopes. */
 export default function BotTokensModal({ bot, onClose }) {
-  const scopeChoices = isWorkerBot(bot) ? { ...BOT_SCOPES, ...WORKER_BOT_EXTRA_SCOPES } : BOT_SCOPES
+  // The feedback scopes are offered, never ticked for you.
+  const usualScopes = isWorkerBot(bot) ? { ...BOT_SCOPES, ...WORKER_BOT_EXTRA_SCOPES } : BOT_SCOPES
+  const scopeChoices = { ...usualScopes, ...BOT_OPTIONAL_SCOPES }
   const [tokens, setTokens] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -20,7 +28,7 @@ export default function BotTokensModal({ bot, onClose }) {
   const [name, setName] = useState('')
   const [agent, setAgent] = useState('')
   const [days, setDays] = useState(30)
-  const [picked, setPicked] = useState(Object.keys(scopeChoices))
+  const [picked, setPicked] = useState(Object.keys(usualScopes))
   const [saving, setSaving] = useState(false)
 
   const load = useCallback(async () => {

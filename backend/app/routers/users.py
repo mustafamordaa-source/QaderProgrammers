@@ -19,7 +19,9 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.deps import BOT_SCOPES, WORKER_BOT_SCOPES, DbSession, require_admin, require_leader
+from app.deps import (
+    BOT_DEFAULT_SCOPES, BOT_SCOPES, WORKER_BOT_DEFAULT_SCOPES, WORKER_BOT_SCOPES, DbSession, require_admin, require_leader,
+)
 from app.paging import Page, count_rows
 from app.models import (
     CLOSED_STATUSES,
@@ -321,7 +323,10 @@ def issue_bot_token(
             detail=f"expires_days: at most {settings.api_token_max_days}",
         )
     allowed = WORKER_BOT_SCOPES if user.is_worker_bot else BOT_SCOPES
-    scopes = payload.scopes if payload.scopes is not None else list(allowed)
+    # With no scopes sent, a bot gets its usual set, without the feedback
+    # scopes: those an admin gives by name.
+    usual = WORKER_BOT_DEFAULT_SCOPES if user.is_worker_bot else BOT_DEFAULT_SCOPES
+    scopes = payload.scopes if payload.scopes is not None else list(usual)
     extra = sorted(set(scopes) - set(allowed))
     if extra or not scopes:
         who = "a bot that works tasks" if user.is_worker_bot else "a bot"

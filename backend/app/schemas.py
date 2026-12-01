@@ -544,6 +544,8 @@ class TaskOut(ORMModel):
     drop_reason: str | None = None
     kind: TaskKind = TaskKind.task
     parent_id: int | None = None
+    # The feedback post (F-n) a lead made this task from.
+    from_feedback_id: int | None = None
     fingerprint: str | None = None
     area: AreaBrief | None = None
     # Filled by the router.

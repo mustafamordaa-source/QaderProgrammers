@@ -276,6 +276,12 @@ export const BOT_SCOPES = {
   'comments:write': 'Comment on its own proposals',
 }
 
+// Scopes a bot gets only when an admin ticks them. Mirrors FEEDBACK_SCOPES in backend/app/deps.py.
+export const BOT_OPTIONAL_SCOPES = {
+  'feedback:read': 'Read the feedback board',
+  'feedback:write': 'Post and comment on the feedback board',
+}
+
 // The extra scopes a bot that works tasks may hold. Mirrors WORKER_BOT_SCOPES.
 export const WORKER_BOT_EXTRA_SCOPES = {
   claims: 'Claim and release tasks, take parts',
@@ -427,6 +433,9 @@ export const NOTIFY_KIND_LABELS = {
   proposal: 'Proposal',
   claim_idle: 'Idle claim',
   claim_freed: 'Claim freed',
+  feedback_new: 'Feedback',
+  feedback_reply: 'Feedback reply',
+  feedback_status: 'Feedback status',
 }
 
 export const NOTIFY_KIND_VERBS = {
@@ -440,6 +449,9 @@ export const NOTIFY_KIND_VERBS = {
   proposal: 'proposed a task',
   claim_idle: 'reminds you: no activity on your claim',
   claim_freed: 'freed an idle claim',
+  feedback_new: 'posted feedback',
+  feedback_reply: 'replied on feedback',
+  feedback_status: 'changed the status of feedback',
 }
 
 // Settings checkboxes: what each email kind means to the reader.
@@ -452,6 +464,9 @@ export const NOTIFY_KIND_PREF_LABELS = {
   rejected: 'My work sent back',
   approved: 'My work approved',
   proposal: 'New proposals (leads)',
+  feedback_new: 'New feedback for me (leads: every new post)',
+  feedback_reply: 'Replies on feedback I wrote or voted for',
+  feedback_status: 'Status changes on feedback I wrote or voted for',
 }
 
 export const NOTIFY_KIND_STYLES = {
@@ -465,6 +480,9 @@ export const NOTIFY_KIND_STYLES = {
   proposal: 'border-series2/40 text-series2',
   claim_idle: 'border-warning/50 text-warning',
   claim_freed: 'border-critical/40 text-critical',
+  feedback_new: 'border-series1/40 text-series1',
+  feedback_reply: 'border-series2/40 text-series2',
+  feedback_status: 'border-series3/40 text-series3',
 }
 
 // The most an API token may live. Mirrors settings.api_token_max_days.

@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { initials } from '../lib/format'
 import { ROLE_LABELS } from '../lib/constants'
+import { useFeedbackVisible } from '../lib/feedback'
 import ThemeToggle from './ThemeToggle'
 import NotificationBell from './notifications/NotificationBell'
 import { NotificationsProvider } from './notifications/NotificationsContext'
@@ -34,6 +35,8 @@ export default function AppShell() {
     }
   }, [isAdmin, user?.id])
   const canUseClaude = isAdmin || (claudeVisible && (isLead || roles?.includes('member')))
+  // The feedback board: admins always; everyone else once an admin has shown it.
+  const canSeeFeedback = useFeedbackVisible(user, isAdmin)
   // Members, leads and admins read platform logs unless a lead switched it off.
   const canReadLogs = (isLead || isMember) && user?.logs_access !== false
 
@@ -57,6 +60,11 @@ export default function AppShell() {
               <NavLink to="/documents" className={navClass}>
                 Documents
               </NavLink>
+              {canSeeFeedback && (
+                <NavLink to="/team-feedback" className={navClass}>
+                  Feedback
+                </NavLink>
+              )}
               {canUseClaude && (
                 <NavLink to="/shared-logins" className={navClass}>
                   Claude logins

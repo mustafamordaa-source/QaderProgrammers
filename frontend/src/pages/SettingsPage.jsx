@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { TOKEN_MAX_DAYS } from '../lib/constants'
+import { FEEDBACK_SCOPES, useFeedbackVisible } from '../lib/feedback'
 import { formatDateTime } from '../lib/format'
 import { NewTokenPanel, TOKEN_STATE_STYLES, tokenState } from '../components/TokenParts'
 import NotificationSettings from '../components/settings/NotificationSettings'
@@ -12,9 +13,18 @@ const inputClass =
   'mt-1.5 w-full rounded-lg border border-hairline bg-surface-raised px-3 py-2 text-sm outline-none focus:border-series1'
 
 export default function SettingsPage() {
-  const { isReadOnly, isAdmin } = useAuth()
+  const { user, isReadOnly, isAdmin } = useAuth()
+  // The feedback scopes are offered once this person can see the board.
+  const canSeeFeedback = useFeedbackVisible(user, isAdmin)
   const [tokens, setTokens] = useState([])
-  const [scopes, setScopes] = useState({})
+  const [allScopes, setAllScopes] = useState({})
+  const scopes = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(allScopes).filter(([scope]) => canSeeFeedback || !FEEDBACK_SCOPES.includes(scope)),
+      ),
+    [allScopes, canSeeFeedback],
+  )
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [created, setCreated] = useState(null)
@@ -28,7 +38,7 @@ export default function SettingsPage() {
     try {
       const [tokenList, scopeMap] = await Promise.all([api.tokens(), api.scopes()])
       setTokens(tokenList)
-      setScopes(scopeMap)
+      setAllScopes(scopeMap)
       setPicked((current) => (current.length ? current : Object.keys(scopeMap)))
       setError(null)
     } catch (err) {
@@ -55,7 +65,7 @@ export default function SettingsPage() {
     try {
       const result = await api.createToken({
         name: name.trim(),
-        scopes: picked,
+        scopes: picked.filter((scope) => scope in scopes),
         expires_days: Math.min(TOKEN_MAX_DAYS, Math.max(1, Number(days) || 30)),
       })
       setCreated(result)

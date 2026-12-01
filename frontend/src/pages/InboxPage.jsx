@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import TaskDetailModal from '../components/board/TaskDetailModal'
@@ -29,6 +29,7 @@ function tabClass(active) {
 /** Everything the hub told you about, newest first. */
 function NotificationsSection({ onOpenTask }) {
   const { unread, setUnread, refresh } = useNotifications()
+  const navigate = useNavigate()
   const [unreadOnly, setUnreadOnly] = useState(false)
   // 20 at a time; the list starts over when the filter changes.
   const fetchPage = useCallback(
@@ -79,7 +80,8 @@ function NotificationsSection({ onOpenTask }) {
 
   function open(n) {
     if (!n.read_at) markRead(n)
-    onOpenTask(n.task_id)
+    if (n.feedback_id) navigate(`/team-feedback?f=${n.feedback_id}`)
+    else onOpenTask(n.task_id)
   }
 
   return (
