@@ -153,6 +153,25 @@ export const api = {
   claudeRelease: (name) => request(`/claude/accounts/${encodeURIComponent(name)}/release`, { method: 'POST' }),
   claudeSignedIn: (name) => request(`/claude/accounts/${encodeURIComponent(name)}/signed-in`, { method: 'POST' }),
   claudeReveal: (itemId) => request(`/claude/items/${itemId}/reveal`, { method: 'POST' }),
+  // The feedback board (page /team-feedback). Hidden from the team until an
+  // admin shows it; while hidden, everyone else gets 404 from these calls.
+  feedbackVisibility: () => request('/feedback/visibility'),
+  feedbackSetVisibility: (visible) => request('/feedback/visibility', { method: 'PUT', body: { visible } }),
+  // filters: { state ('open' | 'done' | 'declined' | 'all'), type ('bug,question'), area, for_me, mine, q,
+  //            sort ('votes' | 'new' | 'answered') }
+  feedbackPage: (filters, pageNumber, pageSize) => page('/feedback', filters, pageNumber, pageSize),
+  // Open posts that look like this title: [{ id, key, title, score, band, votes_count }].
+  feedbackSimilar: (q, exclude) => request('/feedback/similar', { params: { q, exclude } }),
+  feedbackPost: (id) => request(`/feedback/${id}`),
+  // payload: { title, body, type, area, for }.
+  createFeedback: (payload) => request('/feedback', { method: 'POST', body: payload }),
+  // payload: the same fields (author, while new), or { status, reason, duplicate_of, task_id } (leads).
+  updateFeedback: (id, payload) => request(`/feedback/${id}`, { method: 'PATCH', body: payload }),
+  feedbackVote: (id) => request(`/feedback/${id}/vote`, { method: 'POST' }),
+  feedbackUnvote: (id) => request(`/feedback/${id}/vote`, { method: 'DELETE' }),
+  feedbackComment: (id, body) => request(`/feedback/${id}/comments`, { method: 'POST', body: { body } }),
+  // Leads. payload: { kind, title, description, status, duplicate_reason }; answers the post with its task.
+  feedbackMakeTask: (id, payload) => request(`/feedback/${id}/task`, { method: 'POST', body: payload }),
   // Active people who can be assigned work. `side` narrows to one "works on".
   programmers: (side) => request('/auth/users', { params: { role: 'member', side } }),
   // Every active person, for question addressees and name lookups.

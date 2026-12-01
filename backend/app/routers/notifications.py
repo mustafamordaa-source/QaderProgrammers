@@ -13,7 +13,7 @@ from app import mailer, ratelimit
 from app.config import settings
 from app.deps import AuthCtx, CurrentUser, DbSession, require_admin, require_human
 from app.models import DEFAULT_EMAIL_KINDS, ActorKind, Notification, NotifyKind, User, utcnow
-from app.notify import CLAIM_KINDS, LEAD_ONLY_KINDS
+from app.notify import CLAIM_KINDS, FEEDBACK_KINDS, LEAD_ONLY_KINDS
 from app.paging import Page, count_rows
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -21,9 +21,14 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 class NotificationOut(BaseModel):
     id: int
-    task_id: int
+    # A row is about a task or about a feedback post. For a post, `task_id`
+    # is null, `feedback_id` is set, and `task_title` / `task_status` carry
+    # the post's title and status so older clients still show a line.
+    task_id: int | None = None
     task_title: str
     task_status: str
+    feedback_id: int | None = None
+    feedback: dict | None = None
     comment_id: int | None = None
     # For a question: still waiting for an answer?
     question_open: bool | None = None
@@ -73,18 +78,22 @@ def _own(user: User):
 
 
 def _question_open(n: Notification) -> bool | None:
-    if n.kind is not NotifyKind.question or n.comment_id is None:
+    if n.kind is not NotifyKind.question or n.comment_id is None or n.task is None:
         return None
     comment = next((c for c in n.task.comments if c.id == n.comment_id), None)
     return comment is not None and comment.resolved_at is None
 
 
 def _out(n: Notification) -> NotificationOut:
+    post = n.feedback if n.feedback_id is not None else None
     return NotificationOut(
         id=n.id,
         task_id=n.task_id,
-        task_title=n.task.title,
-        task_status=n.task.status.value,
+        task_title=post.title if post is not None else n.task.title,
+        task_status=post.status.value if post is not None else n.task.status.value,
+        feedback_id=n.feedback_id,
+        feedback=({"id": post.id, "key": f"F-{post.id}", "title": post.title, "status": post.status.value,
+                   "type": post.type.value} if post is not None else None),
         comment_id=n.comment_id,
         question_open=_question_open(n),
         kind=n.kind,
@@ -133,12 +142,28 @@ def list_notifications(
         stmt = paging.window(stmt.order_by(by_id))
     else:
         stmt = stmt.order_by(by_id).limit(limit)
+    from app.routers.feedback import can_see as can_see_feedback
     from app.routers.tasks import _can_see
 
     rows = db.scalars(stmt).unique()
     out = []
     for n in rows:
         row = _out(n)
+        if n.feedback_id is not None:
+            key = f"F-{n.feedback_id}"
+            if not can_see_feedback(db, user):
+                # The board was hidden again: keep the row, not its content.
+                row.text = None
+                row.task_title = key
+                row.feedback = {"id": n.feedback_id, "key": key}
+            elif wanted:
+                row.actions = [
+                    {"label": "Open", "command": f"qhub feedback show {key}"},
+                    {"label": "Reply", "command": f"qhub feedback comment {key} --body-file reply.md"},
+                    {"label": "Mark read", "command": f"qhub notifications read {n.id}"},
+                ]
+            out.append(row)
+            continue
         if not _can_see(n.task, user):
             # Lost access since (unassigned, or the task became restricted): keep the row, not its content.
             row.text = None
@@ -249,24 +274,33 @@ def mark_read(payload: ReadRequest, user: CurrentUser, db: DbSession) -> dict[st
     return {"marked": result.rowcount or 0}
 
 
-def _available(user: User) -> list[NotifyKind]:
-    return [k for k in NotifyKind if (user.is_lead or k not in LEAD_ONLY_KINDS) and k not in CLAIM_KINDS]
+def _available(user: User, db) -> list[NotifyKind]:
+    from app.routers.feedback import can_see as can_see_feedback
+
+    # The feedback kinds show once the person can see the board.
+    feedback = can_see_feedback(db, user)
+    return [
+        k for k in NotifyKind
+        if (user.is_lead or k not in LEAD_ONLY_KINDS) and k not in CLAIM_KINDS and (feedback or k not in FEEDBACK_KINDS)
+    ]
 
 
-def _prefs(user: User) -> Preferences:
+def _prefs(user: User, db) -> Preferences:
+    available = _available(user, db)
     return Preferences(
         email_notifications=user.email_notifications,
-        notify_kinds=[NotifyKind(k) for k in (user.notify_kinds or DEFAULT_EMAIL_KINDS)],
+        notify_kinds=[k for k in (NotifyKind(v) for v in (user.notify_kinds or DEFAULT_EMAIL_KINDS))
+                      if k in available or k in LEAD_ONLY_KINDS or k in CLAIM_KINDS],
         notify_address=user.notify_address,
         login_email=user.email,
-        available_kinds=_available(user),
+        available_kinds=available,
         email_enabled_on_server=settings.email_enabled,
     )
 
 
 @router.get("/preferences", response_model=Preferences)
-def get_preferences(user: CurrentUser) -> Preferences:
-    return _prefs(user)
+def get_preferences(user: CurrentUser, db: DbSession) -> Preferences:
+    return _prefs(user, db)
 
 
 @router.patch("/preferences", response_model=Preferences)
@@ -280,7 +314,14 @@ def set_preferences(
     if payload.email_notifications is not None:
         user.email_notifications = payload.email_notifications
     if payload.notify_kinds is not None:
-        user.notify_kinds = sorted({k.value for k in payload.notify_kinds})
+        kinds = {k.value for k in payload.notify_kinds}
+        from app.routers.feedback import can_see as can_see_feedback
+
+        if not can_see_feedback(db, user):
+            # The form did not offer the feedback kinds (the board is hidden
+            # from this person), so saving it must not switch them off.
+            kinds |= {k.value for k in FEEDBACK_KINDS}
+        user.notify_kinds = sorted(kinds)
     if payload.notify_address is not None:
         address = str(payload.notify_address).strip().lower()
         if address and "@" not in address:
@@ -288,7 +329,7 @@ def set_preferences(
         user.notify_address = address or None
     db.commit()
     db.refresh(user)
-    return _prefs(user)
+    return _prefs(user, db)
 
 
 @router.post("/test")

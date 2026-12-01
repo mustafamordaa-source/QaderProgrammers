@@ -78,7 +78,8 @@ function CollapsedText({ text, compact }) {
 }
 
 /**
- * One notification. The header is the button that opens the task; a click
+ * One notification. The header is the button that opens the task (or the
+ * feedback post, for a row with `feedback_id`); a click
  * anywhere else on the row opens it too, except on links and controls inside
  * the text. `onMarkRead`, when given, adds a small "Mark read" control for
  * unread rows. Rows read with `expand=task,thread` carry a task snapshot, the
@@ -86,8 +87,9 @@ function CollapsedText({ text, compact }) {
  */
 export default function NotificationItem({ notification: n, onOpen, onMarkRead, compact = false }) {
   const unread = !n.read_at
-  const key = n.task?.key ?? taskKey(n.task_id)
-  const title = n.task?.title ?? n.task_title
+  // A row is about a task, or about a feedback post (feedback_id, no task).
+  const key = n.feedback_id ? (n.feedback?.key ?? `F-${n.feedback_id}`) : (n.task?.key ?? taskKey(n.task_id))
+  const title = n.feedback_id ? (n.feedback?.title ?? n.task_title) : (n.task?.title ?? n.task_title)
   const snapshot = snapshotParts(n.task)
   const body = n.thread?.comment?.body ?? n.text
   const reply = n.thread?.replies_to

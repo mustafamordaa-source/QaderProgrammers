@@ -43,14 +43,22 @@ SCOPES: dict[str, str] = {
     "git:write": "Link branches, PRs and commits",
     "docs:write": "Write task documents, attach files, add context links",
     "tasks:propose": "Propose tasks for a lead to triage (bots)",
+    "feedback:read": "Read the feedback board",
+    "feedback:write": "Post and comment on the feedback board",
 }
+FEEDBACK_SCOPES: tuple[str, ...] = ("feedback:read", "feedback:write")
 DEFAULT_TOKEN_SCOPES: tuple[str, ...] = tuple(s for s in SCOPES if s != "tasks:propose")
-# The most a bot token may hold: read, propose, comment on its own proposals.
-BOT_SCOPES: tuple[str, ...] = ("tasks:read", "tasks:propose", "comments:write")
+# What a bot token gets when the admin picks no scopes: read, propose, comment
+# on its own proposals.
+BOT_DEFAULT_SCOPES: tuple[str, ...] = ("tasks:read", "tasks:propose", "comments:write")
+# The most a bot token may hold. The feedback scopes are never a default: a
+# bot reads or posts feedback only when an admin ticks them on its token.
+BOT_SCOPES: tuple[str, ...] = BOT_DEFAULT_SCOPES + FEEDBACK_SCOPES
 # The most a bot with `can_work` may hold: the member scopes plus proposing.
 # `tasks:create` only lets it file subtasks of work it holds; its top-level
 # tasks stay proposals (see create_task).
 WORKER_BOT_SCOPES: tuple[str, ...] = tuple(SCOPES)
+WORKER_BOT_DEFAULT_SCOPES: tuple[str, ...] = tuple(s for s in SCOPES if s not in FEEDBACK_SCOPES)
 
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _BAD_AGENT_NAMES = {"", "unknown", "agent", "none", "null"}
@@ -135,7 +143,10 @@ def get_auth(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Writes with an API token need an X-Agent header naming the agent (not 'unknown').",
             )
-        if not write and "tasks:read" not in (token.scopes or []):
+        # Reads need `tasks:read`, except the feedback board, which has its own
+        # read scope (checked by its routes).
+        on_feedback = request.url.path == "/feedback" or request.url.path.startswith("/feedback/")
+        if not write and not on_feedback and "tasks:read" not in (token.scopes or []):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="This API token lacks the 'tasks:read' scope",

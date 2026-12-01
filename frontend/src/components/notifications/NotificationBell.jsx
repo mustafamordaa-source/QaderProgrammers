@@ -70,7 +70,7 @@ export default function NotificationBell() {
       setUnread((count) => Math.max(0, count - 1))
       api.markNotificationsRead([n.id]).catch(() => {}).finally(refresh)
     }
-    navigate(`/board?task=${n.task_id}`)
+    navigate(n.feedback_id ? `/team-feedback?f=${n.feedback_id}` : `/board?task=${n.task_id}`)
   }
 
   async function markAll() {

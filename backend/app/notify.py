@@ -12,6 +12,9 @@ it (`@handle`) or asks it a question, never by email: its agent polls the
 notification list and replies in that thread. A bot that works tasks
 (`can_work`) also hears about its own work, still in the app only.
 
+Feedback posts have their own rows (`notify_feedback`): the same rules, and
+nobody hears about the board while it is hidden from them.
+
 Several agents can share one bot, each with a token bound to its agent name
 (`ApiToken.agent_name`). Each such agent gets its own row (`for_agent`), so
 read state is per agent. Rows for a bot go to the agents that worked the task
@@ -31,7 +34,8 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import (
-    DEFAULT_EMAIL_KINDS, ApiToken, CommentKind, EventType, Notification, NotifyKind, Task, TaskStatus, User, utcnow,
+    DEFAULT_EMAIL_KINDS, ApiToken, CommentKind, EventType, Feedback, Notification, NotifyKind, Task, TaskStatus,
+    User, utcnow,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -49,6 +53,8 @@ WORKER_BOT_KINDS = BOT_KINDS | {
 }
 # Sent by the hub about a person's own claims; not a setting.
 CLAIM_KINDS = {NotifyKind.claim_idle, NotifyKind.claim_freed}
+# About a feedback post, not a task.
+FEEDBACK_KINDS = {NotifyKind.feedback_new, NotifyKind.feedback_reply, NotifyKind.feedback_status}
 
 
 def mentioned_handles(text: str | None) -> set[str]:
@@ -65,7 +71,7 @@ def wants_email(user: User, kind: NotifyKind) -> bool:
     return kind.value in kinds
 
 
-def _excerpt(task: Task, text: str | None) -> str | None:
+def _excerpt(task: Task | None, text: str | None) -> str | None:
     """The text a notification keeps: the whole comment up to 2,000 characters.
     Email leaves it out on restricted tasks (see app.mailer)."""
     if not text:
@@ -186,3 +192,61 @@ def by_handles(db: Session, handles: set[str]) -> list[User]:
     if not handles:
         return []
     return list(db.scalars(select(User).where(User.handle.in_(sorted(handles)))))
+
+
+def admins(db: Session) -> list[User]:
+    return [u for u in db.scalars(select(User).where(User.is_active.is_(True))) if u.is_admin and not u.is_bot]
+
+
+def notify_feedback(
+    db: Session,
+    auth: "Auth",
+    *,
+    users: Iterable[User | None],
+    feedback: Feedback,
+    kind: NotifyKind,
+    text: str | None = None,
+) -> list[Notification]:
+    """Rows about a feedback post. Nobody hears about their own action; a bot
+    hears only when tagged, and never from another bot; people who cannot see
+    the board (it is hidden and they are not an admin) hear nothing."""
+    from app.routers.feedback import can_see  # the hidden switch lives with the routes
+
+    out: list[Notification] = []
+    seen: set[int] = set()
+    for user in users:
+        if user is None or user.id in seen:
+            continue
+        seen.add(user.id)
+        if not user.is_active or user.id == auth.user.id:
+            continue
+        if user.is_bot and (kind not in BOT_KINDS or auth.user.is_bot):
+            continue
+        if not can_see(db, user):
+            continue
+        targets: list[str | None] = [None]
+        if user.is_bot:
+            # Agents of a shared bot that wrote in this thread get their own row.
+            wrote = {c.agent_name for c in feedback.comments if c.author_id == user.id and c.agent_name}
+            if feedback.author_id == user.id and feedback.agent_name:
+                wrote.add(feedback.agent_name)
+            targets += sorted(bound_agents(db, user) & wrote)
+        for for_agent in targets:
+            row = Notification(
+                user_id=user.id,
+                for_agent=for_agent,
+                task_id=None,
+                feedback_id=feedback.id,
+                kind=kind,
+                actor_id=auth.user.id,
+                actor_kind=auth.kind,
+                agent_name=auth.agent,
+                text=_excerpt(None, text),
+                created_at=utcnow(),
+                email_state=("pending" if for_agent is None and not user.is_bot and wants_email(user, kind)
+                             else "skipped"),
+            )
+            row.user = user
+            db.add(row)
+            out.append(row)
+    return out
