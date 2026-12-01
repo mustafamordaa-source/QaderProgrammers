@@ -13,7 +13,9 @@ COPY alembic.ini migrate.py backup.py seed.py ./
 
 FROM base AS test
 COPY tests ./tests
-COPY pytest.ini ./
+# tests/test_move_rules_export.py imports it; the test skips here, where the
+# frontend folder is absent.
+COPY pytest.ini export_move_rules.py ./
 RUN python -m pytest -q
 
 FROM base AS runtime
