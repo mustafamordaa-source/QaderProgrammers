@@ -170,7 +170,7 @@ class TestIngest:
 
 
 class TestStatus:
-    def test_usage_and_logins_show_on_the_card(self, client, auth, relay_on, accounts, alice):
+    def test_usage_and_logins_show_on_the_card(self, client, auth, relay_on, accounts, alice, leader):
         payload = {
             "sent_at": _now_iso(),
             "accounts": {
@@ -188,7 +188,10 @@ class TestStatus:
         assert r.json()["updated"] == ["a1"]
         card = client.get("/claude/accounts", headers=auth(alice)).json()["accounts"][0]
         assert card["usage"]["session_pct"] == 42 and card["usage"]["weekly_pct"] == 73
-        assert card["logins"][0]["host"] == "CS"
+        # The machines it is signed in on go to admins only.
+        assert "logins" not in card
+        admin_card = client.get("/claude/accounts", headers=auth(leader)).json()["accounts"][0]
+        assert admin_card["logins"][0]["host"] == "CS"
 
 
 class TestAdmin:

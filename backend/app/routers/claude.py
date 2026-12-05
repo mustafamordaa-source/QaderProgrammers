@@ -22,7 +22,16 @@ code or link shows only to the person whose hold it belongs to.
 - History says what happened on each hold: signed in, saw the code, code not
   opened, or no code at all.
 - An admin's hold is hidden: others see "busy" without a name, and it stays out
-  of the history.
+  of the history and of "Using this account".
+- Each card shows the account's sign-in email (set by admins) to everyone who
+  sees the account. The machines it is signed in on (`logins`) go to admins
+  only; the team sees "Using this account" instead: people who signed in
+  through the hub, each until an estimated login end `claude_member_login_days`
+  after the sign-in. Nobody can take themselves off the list, so the team
+  always knows who used each account.
+- `/claude/ingest` answers `notify_admin`: whether the relay should send the
+  email to the admin's Telegram (no hold, an admin's hold, or not a login
+  email). A team member's own code stays off it.
 - `/claude/ingest` (relay) and `/claude/status` (usage job) are signed with
   `CLAUDE_RELAY_SECRET` (HMAC-SHA256 of the raw body) and answer 404 until it is set.
 """
@@ -356,20 +365,26 @@ def _usage_out(account: ClaudeAccount, now: datetime) -> dict:
         "session_resets_at": _iso(account.session_resets_at),
         "weekly_pct": _effective_pct(account.weekly_pct, account.weekly_resets_at, now),
         "weekly_resets_at": _iso(account.weekly_resets_at),
+        "fable_pct": _effective_pct(account.fable_pct, account.fable_resets_at, now),
+        "fable_resets_at": _iso(account.fable_resets_at),
         "updated_at": _iso(account.status_at),
         "stale": stale,
     }
 
 
 def _suggest(cards: list[dict]) -> str | None:
-    """The free account with the most room: weekly matters most, then the
-    session; unknown or stale numbers count as fairly full."""
+    """The free account with the most room: weekly matters most (the fuller of
+    the all-models week and the Fable week), then the session; unknown or
+    stale numbers count as fairly full. An unknown Fable week leaves the
+    all-models week alone."""
     best, best_score = None, None
     for card in cards:
         if card["hold"]["state"] == "busy":
             continue
         u = card["usage"]
         weekly = u["weekly_pct"] if u["weekly_pct"] is not None else 60
+        if u.get("fable_pct") is not None:
+            weekly = max(weekly, u["fable_pct"])
         session = u["session_pct"] if u["session_pct"] is not None else 50
         if weekly >= 90 or session >= 90:
             continue
@@ -410,6 +425,37 @@ def _items_out(items: list[ClaudeLoginItem], now: datetime) -> list[dict]:
                 "replaced": replaced,
                 "has_code": bool(item.code),
                 "has_link": bool(item.link),
+            }
+        )
+    return out
+
+
+def _using_out(db, account: ClaudeAccount, user: User, now: datetime) -> list[dict]:
+    """People signed in to this account through the hub, newest first: one entry
+    per person (their latest sign-in), until the estimated login end passes.
+    Admins' hidden holds show to admins only."""
+    days = timedelta(days=settings.claude_member_login_days)
+    q = select(ClaudeHold).where(
+        ClaudeHold.account_id == account.id,
+        ClaudeHold.signed_in_at.is_not(None),
+        ClaudeHold.signed_in_at > now - days,
+    )
+    if not user.is_admin:
+        q = q.where(ClaudeHold.hidden.is_(False))
+    seen: set[int] = set()
+    out = []
+    for h in db.scalars(q.order_by(ClaudeHold.signed_in_at.desc(), ClaudeHold.id.desc())):
+        if h.user_id in seen:
+            continue
+        # A newer sign-in by the same person replaces the older one.
+        seen.add(h.user_id)
+        out.append(
+            {
+                "by": h.user.name,
+                "mine": h.user_id == user.id,
+                "hidden": h.hidden,
+                "signed_in_at": _iso(h.signed_in_at),
+                "ends_about": _iso(h.signed_in_at + days),
             }
         )
     return out
@@ -468,20 +514,27 @@ def _account_out(db, account: ClaudeAccount, user: User, now: datetime) -> dict:
     ]
 
     usage = _usage_out(account, now)
-    near = [p for p in (usage["session_pct"], usage["weekly_pct"]) if p is not None and p >= 80]
-    return {
+    near = [
+        p for p in (usage["session_pct"], usage["weekly_pct"], usage["fable_pct"]) if p is not None and p >= 80
+    ]
+    out = {
         "name": account.name,
         "label": account.label,
+        "email": account.email,
         "visibility": account.visibility,
         "usage": usage,
         "near_limit": bool(near),
         "last_relayed_at": _iso(account.last_relayed_at) if user.is_admin else None,
-        "logins": account.logins or [],
+        "using": _using_out(db, account, user, now),
         "hold": state,
         "last_hold": last_hold,
         "items": _items_out(items, now),
         "recent": recent,
     }
+    # The machines it is signed in on: admins only.
+    if user.is_admin:
+        out["logins"] = account.logins or []
+    return out
 
 
 # --- people --------------------------------------------------------------------
@@ -634,6 +687,8 @@ def reveal(item_id: int, user: CurrentUser, db: DbSession) -> dict:
 
 class AccountIn(BaseModel):
     label: str | None = Field(default=None, max_length=120)
+    # Left out: the stored email stays. Empty or null clears it.
+    email: str | None = Field(default=None, max_length=255)
     visibility: str = Field(default="admin", pattern="^(team|admin)$")
     sort: int = 0
     is_active: bool = True
@@ -648,6 +703,11 @@ def upsert_account(name: str, body: AccountIn, db: DbSession, admin: User = Depe
         account = ClaudeAccount(name=name, logins=[])
         db.add(account)
     account.label = body.label
+    if "email" in body.model_fields_set:
+        email = (body.email or "").strip()
+        if email and ("@" not in email or " " in email):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Bad email")
+        account.email = email or None
     account.visibility = body.visibility
     account.sort = body.sort
     account.is_active = body.is_active
@@ -655,6 +715,7 @@ def upsert_account(name: str, body: AccountIn, db: DbSession, admin: User = Depe
     return {
         "name": account.name,
         "label": account.label,
+        "email": account.email,
         "visibility": account.visibility,
         "sort": account.sort,
         "is_active": account.is_active,
@@ -766,9 +827,12 @@ async def ingest(
     elif kind in LOGIN_KINDS and account is not None and hold is None:
         alert(db, f"no-hold-{message_id}", f"{name}: a login email arrived with no hold on the hub. Someone may be "
               "signing in outside the hub (or it was you).", 24)
+    # The relay sends the email to the admin's Telegram only when the hub says
+    # so: a team member's own code goes to them alone.
+    notify_admin = kind not in LOGIN_KINDS or hold is None or hold.hidden or hold.user.is_admin
     _purge(db, now)
     db.commit()
-    return {"ok": True, "id": item.id, "to_holder": hold is not None}
+    return {"ok": True, "id": item.id, "to_holder": hold is not None, "notify_admin": bool(notify_admin)}
 
 
 @router.post("/heartbeat")
@@ -806,6 +870,9 @@ async def push_status(
         if "weekly_pct" in data:
             account.weekly_pct = pct(data.get("weekly_pct"))
             account.weekly_resets_at = _naive_utc(data.get("weekly_resets_at"))
+        if "fable_pct" in data:
+            account.fable_pct = pct(data.get("fable_pct"))
+            account.fable_resets_at = _naive_utc(data.get("fable_resets_at"))
         if isinstance(data.get("logins"), list):
             account.logins = [
                 {
