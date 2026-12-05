@@ -154,6 +154,9 @@ class Settings(BaseSettings):
     claude_watch_seconds: int = 60
     # Usage older than this shows greyed and counts less for the suggestion.
     claude_usage_stale_hours: int = 6
+    # A team member's sign-in through the hub is shown as lasting about this
+    # long ("login ends about 2 Jan"); an estimate, Claude does not say.
+    claude_member_login_days: int = 28
 
     @property
     def email_enabled(self) -> bool:

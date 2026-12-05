@@ -958,6 +958,9 @@ class ClaudeAccount(Base):
     # Short name used everywhere (qlogin, the relay script): a1, a2, ...
     name: Mapped[str] = mapped_column(String(20), unique=True, nullable=False)
     label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # The address people sign in to Claude with. Set by admins on the server
+    # (PUT /claude/accounts/{name}); shown to everyone who sees the account.
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # "team": people with the member or lead role see it and may hold it;
     # "admin": admins only.
     visibility: Mapped[str] = mapped_column(String(10), default="admin", nullable=False)
@@ -968,6 +971,9 @@ class ClaudeAccount(Base):
     session_resets_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     weekly_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
     weekly_resets_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # The separate weekly limit for the Fable model.
+    fable_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fable_resets_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Machines this account is signed in on: [{"host": "CS", "ends_at": iso, "level": "ok"}].
     logins: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
     status_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

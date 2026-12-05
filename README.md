@@ -707,8 +707,10 @@ is `/people` and not `/users`.
 ## Claude logins
 
 The team shares a few Claude subscription accounts. The **Claude logins** page
-(`/shared-logins`) shows one card per account with its session and weekly
-usage, where it is signed in and who used it last.
+(`/shared-logins`) shows one card per account: its name and the email address
+you sign in to Claude with, the weekly usage as the main bar, the 5-hour
+session and the Fable week as two smaller bars under it, who is using it and
+who held it last.
 
 - The page starts **hidden from the team**. The flag is in the database
   (`claude_relay_state.team_visible`, false after the migration), so showing
@@ -722,7 +724,7 @@ usage, where it is signed in and who used it last.
   the web app shows the link by it.
 - Under each usage bar the card says when that limit resets, in your local
   time and as a distance: "Resets Sat 29 Nov, 15:00 (in 20 h)", for the
-  5-hour session and for the week. After the reset time passes it says
+  week, the 5-hour session and the Fable week (Fable's own weekly limit). After the reset time passes it says
   "Reset; new usage not checked yet" until the next usage push; with no reset
   time it says nothing. A line under the page title names the next weekly
   reset among the accounts you see.
@@ -741,7 +743,10 @@ usage, where it is signed in and who used it last.
   never goes to that hold. A running hold gets at least 2 more minutes when an
   email arrives. **More time** stops at `CLAUDE_HOLD_MAX_MINUTES` (15).
 - The page marks a **suggested** account (free, most room: weekly first, then
-  session; stale or unknown usage counts as fuller) and warns at 80%. A limit
+  session; stale or unknown usage counts as fuller) and warns at 80%. The
+  weekly figure is the fuller of the all-models week and the Fable week; an
+  account at 90% or more on either is never suggested. An unknown Fable week
+  changes nothing. A limit
   whose reset time passed counts as 0; usage older than
   `CLAUDE_USAGE_STALE_HOURS` (6) shows greyed.
 - Browser notifications (asked on the first hold): the login email arrived,
@@ -756,17 +761,39 @@ usage, where it is signed in and who used it last.
   member sees a banner while the relay is silent.
 - **Recent holds** says what happened on each: signed in, opened the code
   without confirming, code not opened, or no email came.
+- **Using this account** lists the people who pressed **I'm signed in** on the
+  account, one line per person (a newer sign-in replaces their older one),
+  with when they signed in and an estimated login end: sign-in plus
+  `CLAUDE_MEMBER_LOGIN_DAYS` (28), shown as "login ends about 2 Jan". Nobody
+  can take themselves off the list, so the team always knows who used each
+  account; a line goes when its estimated end passes. Admins' sign-ins are
+  hidden from the team; admins see every line, their own too.
+- **Signed in on (servers)**, the machines the status job reports (CS, GPU-1,
+  GPU-2), goes to admins only: `logins` is left out of the reply for everyone
+  else.
+- Each account's sign-in email (`claude_accounts.email`) shows to everyone who
+  sees the account. Admins set it with `PUT /claude/accounts/{name}`
+  (`"email"`; left out keeps it, empty clears it). It lives only in the
+  server's database, never in this repo.
 - Accounts are `team` (people with the member or lead role) or `admin`
-  (admins only); admins add them with `PUT /claude/accounts/{name}`.
+  (admins only); admins add them with `PUT /claude/accounts/{name}`
+  (`label`, `email`, `visibility`, `sort`, `is_active`).
 - An admin's hold shows to others as "busy" with no name and stays out of the
   history.
 - `POST /claude/status` takes usage and login ends from a job on a machine
-  that holds the logins.
+  that holds the logins: per account `session_pct` / `session_resets_at`,
+  `weekly_pct` / `weekly_resets_at`, `fable_pct` / `fable_resets_at` and
+  `logins`. A field left out keeps its stored value.
+- `POST /claude/ingest` answers `notify_admin`. It is true when the email
+  came with no hold, when an admin holds the account, and for non-login mail
+  (`gmail_forwarding`, `parser_miss`, `notice`); false when a team member's
+  hold gets it. The relay sends the email to the admin's Telegram only on
+  true, so a member's login code reaches that member alone.
 - Both machine endpoints check `X-Relay-Signature: sha256=<HMAC-SHA256 of the
   raw body>` with `CLAUDE_RELAY_SECRET`, refuse a `sent_at` older than 10
   minutes, and answer 404 until the secret is set. Relayed emails are deleted
-  after `CLAUDE_ITEM_HOURS` (24). No owner email addresses are stored: the
-  relay sends short names (`a1`, `a2`, ...).
+  after `CLAUDE_ITEM_HOURS` (24). The relay sends short names (`a1`, `a2`,
+  ...), not addresses.
 
 ## Feedback
 

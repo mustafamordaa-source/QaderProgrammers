@@ -67,6 +67,12 @@ function dayAndTime(d, comma = ',') {
   return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${comma} ${time}`
 }
 
+// "2 Jan": an estimated date, so no time of day.
+function dayMonth(value) {
+  const d = asDate(value)
+  return d ? `${d.getDate()} ${MONTHS[d.getMonth()]}` : '—'
+}
+
 // When a limit resets: the local date and time plus how far away it is. Null
 // when the hub has no reset time, so the card says nothing it does not know.
 function resetLine(value, now) {
@@ -86,17 +92,18 @@ function nextWeeklyReset(accounts, now) {
   return best
 }
 
-function Meter({ label, pct, resets, now }) {
+// `big`: the weekly bar, full card width and taller; the others sit below it.
+function Meter({ label, pct, resets, now, big = false }) {
   const known = typeof pct === 'number'
   const tone = !known ? 'bg-surface-raised' : pct >= 90 ? 'bg-critical' : pct >= 70 ? 'bg-warning' : 'bg-series1'
   const reset = resetLine(resets, now)
   return (
     <div>
-      <div className="flex justify-between text-xs text-ink-secondary">
+      <div className={`flex justify-between ${big ? 'text-sm font-medium text-ink' : 'text-xs text-ink-secondary'}`}>
         <span>{label}</span>
         <span>{known ? `${pct}%` : 'unknown'}</span>
       </div>
-      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-raised">
+      <div className={`mt-1 overflow-hidden rounded-full bg-surface-raised ${big ? 'h-3' : 'h-1.5'}`}>
         <div className={`h-full ${tone}`} style={{ width: `${known ? Math.min(100, pct) : 0}%` }} />
       </div>
       {reset && <div className="mt-0.5 text-[11px] text-ink-muted">{reset}</div>}
@@ -197,7 +204,14 @@ function AccountCard({ account, now, holdMinutes, isAdmin, onChange, suggested, 
     <section className="flex flex-col gap-4 rounded-xl border border-hairline bg-surface p-4">
       <header className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold uppercase tracking-tight">{account.name}</h2>
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <h2 className="text-lg font-semibold uppercase tracking-tight">{account.name}</h2>
+            {account.email && (
+              <span dir="ltr" className="select-all break-all text-sm text-ink-secondary">
+                {account.email}
+              </span>
+            )}
+          </div>
           {account.label && <div dir="auto" className="text-sm text-ink-secondary">{account.label}</div>}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -213,9 +227,12 @@ function AccountCard({ account, now, holdMinutes, isAdmin, onChange, suggested, 
         </div>
       </header>
 
-      <div className={`grid grid-cols-2 gap-3 ${account.usage.stale ? 'opacity-50' : ''}`}>
-        <Meter label="Session (5 h)" pct={account.usage.session_pct} resets={account.usage.session_resets_at} now={now} />
-        <Meter label="Week" pct={account.usage.weekly_pct} resets={account.usage.weekly_resets_at} now={now} />
+      <div className={`flex flex-col gap-3 ${account.usage.stale ? 'opacity-50' : ''}`}>
+        <Meter big label="Week (all models)" pct={account.usage.weekly_pct} resets={account.usage.weekly_resets_at} now={now} />
+        <div className="grid grid-cols-2 gap-3">
+          <Meter label="Session (5 h)" pct={account.usage.session_pct} resets={account.usage.session_resets_at} now={now} />
+          <Meter label="Fable week" pct={account.usage.fable_pct} resets={account.usage.fable_resets_at} now={now} />
+        </div>
       </div>
 
       <div className="-mt-2 text-[11px] text-ink-muted">
@@ -226,9 +243,24 @@ function AccountCard({ account, now, holdMinutes, isAdmin, onChange, suggested, 
         )}
       </div>
 
-      {account.logins.length > 0 && (
+      {account.using?.length > 0 && (
         <div className="text-xs text-ink-secondary">
-          <div className="mb-1 font-medium text-ink-muted">Signed in on</div>
+          <div className="mb-1 font-medium text-ink-muted">Using this account</div>
+          <ul className="space-y-0.5">
+            {account.using.map((u) => (
+              <li key={`${u.by}-${u.signed_in_at}`} dir="auto">
+                {u.mine ? 'You' : u.by}
+                {u.hidden ? ' (hidden from the team)' : ''} · signed in {formatDateTime(u.signed_in_at)} · login ends
+                about {dayMonth(u.ends_about)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {isAdmin && account.logins?.length > 0 && (
+        <div className="text-xs text-ink-secondary">
+          <div className="mb-1 font-medium text-ink-muted">Signed in on (servers)</div>
           <ul className="flex flex-wrap gap-x-4 gap-y-1">
             {account.logins.map((l) => (
               <li key={l.host}>
