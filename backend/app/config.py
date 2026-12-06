@@ -135,6 +135,9 @@ class Settings(BaseSettings):
     # the hold that just ended. A running hold gets at least this long once
     # an email arrives.
     claude_late_minutes: int = 3
+    # Holds in a row, by at least two people, that end with no email before
+    # the "forwarding may be off" alert.
+    claude_no_email_holds: int = 3
     claude_extend_on_code_minutes: int = 2
     # A code older than this shows as expired.
     claude_code_minutes: int = 10

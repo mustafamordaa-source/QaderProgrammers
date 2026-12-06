@@ -302,7 +302,7 @@ function AccountCard({ account, now, holdMinutes, isAdmin, onChange, suggested, 
       {hold.state === 'mine' && (
         <div className="flex flex-col gap-3">
           <ol className="list-decimal space-y-1 pl-5 text-sm text-ink-secondary">
-            <li>Sign in to Claude with this account and choose to get a login email.</li>
+            <li>Now (not before) sign in to Claude with this account and choose to get a login email. Already signed in with no email needed? Press “I'm signed in” right away.</li>
             <li>Wait a minute: the code or link shows below.</li>
             <li>When it worked, press “I'm signed in”.</li>
           </ol>
@@ -349,7 +349,10 @@ function AccountCard({ account, now, holdMinutes, isAdmin, onChange, suggested, 
             someone else takes the account.
           </div>
           {account.items.length === 0 ? (
-            <div className="text-sm text-ink-muted">No email came. Take the account again to retry.</div>
+            <div className="text-sm text-ink-muted">
+              No email came. If you got in without one (your browser was already signed in), press “I'm signed in” so the
+              team knows; otherwise take the account again to retry.
+            </div>
           ) : (
             <ul className="flex flex-col gap-2">
               {account.items.map((item) => (

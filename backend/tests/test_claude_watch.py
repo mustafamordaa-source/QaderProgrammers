@@ -55,13 +55,36 @@ class TestAlerts:
         assert client.get("/claude/accounts", headers=auth(leader)).json()["accounts"][0]["last_relayed_at"]
         assert client.get("/claude/accounts", headers=auth(alice)).json()["accounts"][0]["last_relayed_at"] is None
 
-    def test_two_empty_holds_in_a_row_alert(self, client, auth, accounts, alice, bob, db_session):
-        for person in (alice, bob):
+    def _empty_holds(self, client, auth, db_session, people):
+        for person in people:
             client.post("/claude/accounts/a1/hold", headers=auth(person))
             hold = db_session.query(ClaudeHold).order_by(ClaudeHold.id.desc()).first()
+            hold.started_at = _utcnow() - timedelta(minutes=10)
             hold.ends_at = _utcnow() - timedelta(minutes=1)
             db_session.commit()
+
+    def test_three_empty_holds_by_two_people_alert(self, client, auth, accounts, alice, bob, db_session):
+        self._empty_holds(client, auth, db_session, (alice, bob, alice))
         assert claude_router.watch(db_session)["alerts"] == 1
+        assert claude_router.watch(db_session)["alerts"] == 0
+
+    def test_one_person_retrying_does_not_alert(self, client, auth, accounts, alice, db_session):
+        # A browser already signed in to Claude gets no email: not a forwarding problem.
+        self._empty_holds(client, auth, db_session, (alice, alice, alice))
+        assert claude_router.watch(db_session)["alerts"] == 0
+
+    def test_two_empty_holds_are_not_enough(self, client, auth, accounts, alice, bob, db_session):
+        self._empty_holds(client, auth, db_session, (alice, bob))
+        assert claude_router.watch(db_session)["alerts"] == 0
+
+    def test_an_email_relayed_meanwhile_proves_forwarding(
+        self, client, auth, relay_on, accounts, alice, bob, db_session
+    ):
+        self._empty_holds(client, auth, db_session, (alice, bob))
+        account = db_session.query(ClaudeAccount).filter_by(name="a1").one()
+        account.last_relayed_at = _utcnow() - timedelta(minutes=5)
+        db_session.commit()
+        self._empty_holds(client, auth, db_session, (alice,))
         assert claude_router.watch(db_session)["alerts"] == 0
 
     def test_a_signed_in_hold_breaks_the_empty_streak(self, client, auth, accounts, alice, bob, db_session):
