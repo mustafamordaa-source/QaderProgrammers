@@ -81,7 +81,7 @@ LINK_HOSTS = {
     "mail-settings.google.com",
 }
 # An email dated this long before a hold started belongs to someone earlier.
-EARLY_SLACK = timedelta(seconds=30)
+EARLY_SLACK = timedelta(seconds=60)
 
 # Check-then-insert for holds runs in FastAPI's thread pool; one process-wide
 # lock keeps two people from both getting the same account (the hub runs a
@@ -264,8 +264,9 @@ def relay_silent(state: ClaudeRelayState | None, now: datetime) -> bool:
 
 def watch(db) -> dict:
     """Run by the watcher thread every minute: a silent relay, and accounts
-    whose last two holds ran out with no email (forwarding off or the filter
-    broke)."""
+    whose last `claude_no_email_holds` holds, by at least two people, ran out
+    with no email and nothing was relayed for the account meanwhile
+    (forwarding off or the filter broke)."""
     now = utcnow()
     state = _state(db)
     sent = 0
@@ -281,27 +282,34 @@ def watch(db) -> dict:
         state.silent_alerted_at = None
         sent += 1
 
+    need = max(2, settings.claude_no_email_holds)
     for account in db.scalars(select(ClaudeAccount).where(ClaudeAccount.is_active.is_(True))):
-        last_two = list(
+        recent = list(
             db.scalars(
                 select(ClaudeHold)
                 .where(ClaudeHold.account_id == account.id)
                 .order_by(ClaudeHold.id.desc())
-                .limit(2)
+                .limit(need)
             )
         )
-        if len(last_two) < 2:
+        if len(recent) < need:
             continue
-        # Both ran out on their own (nobody let go or signed in) and no email came.
+        # Each ran out on its own (nobody let go or signed in) and no email came.
         empty = all(
             h.released_at is None and h.ends_at <= now and h.code_at is None and h.signed_in_at is None
-            for h in last_two
+            for h in recent
         )
-        if empty and alert(
+        # One person retrying is usually a browser that is already signed in
+        # (Claude sends no email then), not broken forwarding.
+        people = {h.user_id for h in recent}
+        # Any email relayed for this account since the first of these holds
+        # proves forwarding works.
+        relayed_since = account.last_relayed_at is not None and account.last_relayed_at >= recent[-1].started_at
+        if empty and len(people) >= 2 and not relayed_since and alert(
             db,
-            f"no-email-{account.name}-{last_two[0].id}",
-            f"{account.name}: the last two holds got no login email. The owner's Gmail forwarding or filter may "
-            "be off, or the relay is not running.",
+            f"no-email-{account.name}-{recent[0].id}",
+            f"{account.name}: the last {need} holds, by {len(people)} people, got no login email. The owner's Gmail "
+            "forwarding or filter may be off, or the relay is not running.",
             24 * 30,
         ):
             sent += 1
@@ -766,18 +774,18 @@ def _hold_for_email(db, account: ClaudeAccount, received_at: datetime, now: date
     if hold is not None:
         # Dated before this hold began: someone earlier asked for it.
         return hold if received_at >= hold.started_at - EARLY_SLACK else None
-    # Late email: the hold that ended a moment ago, if nobody held it since
-    # and the holder neither let go nor finished.
+    # Late email: the latest hold, if nobody held the account since and it
+    # ended a moment ago on its own, or its holder pressed "I'm signed in" a
+    # moment ago (the relay runs up to a minute or two behind, so people often
+    # finish before their email reaches the hub). A hold the person let go of
+    # does not get it.
     hold = _latest_hold(db, account.id)
-    if (
-        hold is not None
-        and hold.released_at is None
-        and hold.signed_in_at is None
-        and now - hold.ends_at <= timedelta(minutes=settings.claude_late_minutes)
-        and received_at >= hold.started_at - EARLY_SLACK
-    ):
-        return hold
-    return None
+    if hold is None or received_at < hold.started_at - EARLY_SLACK:
+        return None
+    late = timedelta(minutes=settings.claude_late_minutes)
+    ran_out = hold.released_at is None and hold.signed_in_at is None and now - hold.ends_at <= late
+    just_signed_in = hold.signed_in_at is not None and now - hold.signed_in_at <= late
+    return hold if ran_out or just_signed_in else None
 
 
 @router.post("/ingest", status_code=status.HTTP_201_CREATED)

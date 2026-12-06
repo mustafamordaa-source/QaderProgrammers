@@ -737,6 +737,9 @@ who held it last.
   that is logged). With no hold, only admins see it.
 - **I'm signed in** ends the hold and records the sign-in; it also works just
   after the hold ended, until someone else takes the account.
+- An email that lands up to `CLAUDE_LATE_MINUTES` after its holder pressed
+  **I'm signed in** still belongs to that hold, and an email dated up to a
+  minute before a hold started goes to it (people often ask Claude first).
 - The relay runs a minute or two behind. An email that lands after the hold
   ended still goes to it within `CLAUDE_LATE_MINUTES` (3), unless the person
   let go or someone else took the account; an email dated before a hold began
@@ -754,8 +757,10 @@ who held it last.
   is free. The page keeps checking in a hidden tab while you wait.
 - The relay checks in at `POST /claude/heartbeat` every 5 minutes. A watcher
   thread (`CLAUDE_WATCH`, every minute) alerts admins when it is silent for
-  `CLAUDE_RELAY_SILENT_MINUTES` (15) and when an account's last two holds got
-  no email; ingest alerts on a login email with no hold and on an email the
+  `CLAUDE_RELAY_SILENT_MINUTES` (15) and when an account's last
+  `CLAUDE_NO_EMAIL_HOLDS` (3) holds, by at least two people, ran out with no
+  email and nothing was relayed for it meanwhile (one person retrying is
+  usually a browser already signed in, which gets no email); ingest alerts on a login email with no hold and on an email the
   relay could not read (`parser_miss`). Alerts show on the page for admins and
   go to Telegram when `CLAUDE_ALERT_TELEGRAM_TOKEN` and `_CHAT` are set. Every
   member sees a banner while the relay is silent.

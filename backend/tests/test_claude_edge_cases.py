@@ -52,6 +52,34 @@ def test_let_go_means_no_late_code(client, auth, relay_on, accounts, alice):
     assert _signed(client, "/claude/ingest", _mail()).json()["to_holder"] is False
 
 
+def test_email_after_im_signed_in_still_belongs_to_that_hold(client, auth, relay_on, accounts, leader, db_session):
+    # 2026-12-06: someone asked for the link a few seconds before taking the hold and pressed
+    # "I'm signed in" before the relay posted it; the hub raised "a login email arrived with no hold".
+    from app.models import ClaudeRelayState
+
+    client.post("/claude/accounts/a1/hold", headers=auth(leader))
+    client.post("/claude/accounts/a1/signed-in", headers=auth(leader))
+    r = _signed(client, "/claude/ingest", _mail(received_at=_now_iso(-20)))
+    assert r.json()["to_holder"] is True
+    db_session.expire_all()
+    state = db_session.get(ClaudeRelayState, 1)
+    assert not any(a["key"].startswith("no-hold-") for a in (state.alerts if state else []))
+
+
+def test_email_long_after_im_signed_in_is_admin_only(client, auth, relay_on, accounts, alice, db_session):
+    client.post("/claude/accounts/a1/hold", headers=auth(alice))
+    client.post("/claude/accounts/a1/signed-in", headers=auth(alice))
+    hold = db_session.query(ClaudeHold).one()
+    hold.signed_in_at = _utcnow() - timedelta(minutes=10)
+    db_session.commit()
+    assert _signed(client, "/claude/ingest", _mail()).json()["to_holder"] is False
+
+
+def test_link_asked_for_just_before_the_hold_goes_to_it(client, auth, relay_on, accounts, alice):
+    client.post("/claude/accounts/a1/hold", headers=auth(alice))
+    assert _signed(client, "/claude/ingest", _mail(received_at=_now_iso(-45))).json()["to_holder"] is True
+
+
 def test_email_older_than_the_hold_never_goes_to_the_new_holder(
     client, auth, relay_on, accounts, bob, leader, db_session
 ):
