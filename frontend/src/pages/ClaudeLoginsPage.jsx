@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import ClaudeFleet from '../components/ClaudeFleet'
 import { formatDateTime } from '../lib/format'
 
 // While you hold an account the page refreshes every few seconds, so a code
@@ -608,6 +609,8 @@ export default function ClaudeLoginsPage() {
           ))}
         </div>
       )}
+
+      {isAdmin && <ClaudeFleet />}
 
       {isAdmin && data?.unassigned?.length > 0 && (
         <section className="rounded-xl border border-hairline bg-surface p-4">

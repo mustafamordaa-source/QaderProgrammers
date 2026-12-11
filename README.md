@@ -115,6 +115,9 @@ leader only: proposed/backlog triage, done, dropped (reason required)
 - A question with `wait` parks the task in `needs_confirm`; the answer to the
   last open question returns it to where it was.
 - Every write may send `expected_version`; a stale version gets `409`.
+- `done` and `dropped` are closed. A lead may take a `done` task back to
+  `in_review` within 7 days of its close (`POST /tasks/{id}/reopen`, a
+  `reopened` event), to undo a wrong close. A `dropped` task stays dropped.
 
 The whole matrix lives in `backend/app/transitions.py`. The frontend mirrors
 it in `frontend/src/lib/constants.js` only so the UI offers valid moves; the
@@ -177,6 +180,39 @@ to the agents that worked the task plus the plain row that unbound tokens read.
 When one agent posts, the bot's other agents that worked that task hear about
 it. Tokens without `agent_name` keep the old behaviour.
 
+**Review bot.** An admin can switch on **Can review** (`can_review`,
+`PATCH /users/{id}`) for a bot that does not work tasks, so a script can close
+checked agent work at night without a person's lead token. Its tokens hold
+`tasks:read`, `tasks:review` and `comments:write`, and each names one agent
+(`agent_name`) and the task sides it may act on (`review_sides`, for example
+`["be", "fe"]`). With such a token the bot may:
+
+- approve (`POST /tasks/{id}/approve`, or a status move to `done`) or send back
+  (`POST /tasks/{id}/send-back`, or a status move to `in_progress` with a
+  comment) a task in review, only when the last hand-back came from a bot,
+  under an agent name other than the token's;
+- add or remove queue tags (`REVIEW_TAGS`, by default `cs-queue-*` and
+  `cs-fallback`) with `PATCH /tasks/{id}` and nothing else in the body;
+- comment (note or review) on a task it approved or sent back.
+
+All of it only on its sides, never on a restricted or Lead-assigns task, and
+never on a task a person owns (a person is assigned, holds the claim, or wrote
+the last hand-back): those stay with a lead. It cannot drop, triage, import,
+assign, claim, edit a brief or criteria, or set restricted or Lead-assigns; a
+bot still cannot lead. `can_work` and `can_review` never go together, so no bot
+reviews work it did. The worker bot's agent hears the review bot's `approved`
+and `rejected` verdicts; bots hear nothing else from other bots.
+
+A send-back is one transaction: the note goes on the task as a review comment
+and on the `rejected` event, the task returns to its lane (`to_do`, or
+`backlog` when its claim started there) so it can be claimed again, and the
+queue tag of the last hand-back agent (`cs-agent-b` gets `cs-queue-b`, or
+`route_tag` in the body) replaces any other queue tag. An approve drops the
+queue tags. A lead can use both verbs too, without the bot's limits.
+`GET /tasks/review-queue` lists the tasks in review with what a close needs:
+the last hand-back's author and agent, PR links and their state, criteria
+counts, open questions, hours in review, and whether the caller may act on it.
+
 ## Documents, files and context
 
 - **Documents**: Markdown on a task (spec, plan, notes, test plan, decision,
@@ -214,6 +250,25 @@ it. Tokens without `agent_name` keep the old behaviour.
   The text checks run per task and the answer lists `created`, `updated`,
   `unchanged` or `error` for each. A `question` with `question_to` parks the
   task in `needs_confirm`.
+- **Status batch** (`POST /tasks/status-batch`): `{items: [{task_id, status,
+  comment?, expected_version?}]}` with up to `STATUS_BATCH_MAX` (100) moves.
+  Each move follows the rules of `PATCH /tasks/{id}/status`, a review bot's
+  limits included, and gets its own row in the answer: `moved` with the new
+  status and version, or `error` with the HTTP code and reason. A refused
+  move changes nothing; the others still go through. A task may appear once
+  per call.
+- **Dry run**: send `X-Dry-Run: 1` on `PATCH /tasks/{id}/status`,
+  `PATCH /tasks/{id}`, `POST /tasks/{id}/approve`, `POST /tasks/{id}/send-back`
+  or `POST /tasks/status-batch`. The hub runs every check and every change
+  inside the request's transaction, then rolls it back: the same refusals as
+  the real call, and nothing stored. The single routes answer
+  `{dry_run: true, would: {events, notifications}, task}`, where `task` is the
+  task as it would be and `notifications` counts per kind (no recipients); the
+  batch answers its usual rows with the `X-Dry-Run: 1` header.
+- **Stale claims** (`GET /tasks?claimed=1&idle_hours=24`): live claims whose
+  holder has done nothing on the task for that long. Each activity pushes the
+  lease to `CLAIM_IDLE_FREE_HOURS` from then, so the hub reads the last
+  activity from the lease end; task rows carry it as `claim_idle_since`.
 - **Decision view** (`GET /tasks?awaiting_decision=true`): tasks with an open
   question addressed to the caller, each with its `decision_questions`. A lead
   adds `to=leads` for questions to any lead. On the board it is the "Waiting
@@ -600,16 +655,21 @@ PATCH  /users/{id}                  leader: name, email, role, profile, is_activ
 POST   /users/{id}/password         leader: reset a password
 
 POST   /tasks                       create (members: into backlog)
-GET    /tasks                       ?mine ?ready ?lane ?side ?priority ?kinds ?subtasks ?claimable ?tag ?q ?status_filter ?include_closed
+GET    /tasks                       ?mine ?ready ?lane ?side ?priority ?kinds ?subtasks ?claimable ?claimed ?idle_hours ?tag ?q ?status_filter ?include_closed
 GET    /tasks/facets                counts for the same filters
 GET    /tasks/inbox                 questions to you, your parked tasks, leader queues
 GET    /tasks/{id}                  full detail: events, comments, criteria, links
 GET    /tasks/{id}/brief            what an agent needs, about 2 KB
 GET    /tasks/{id}/events?since=    events after an id
 PATCH  /tasks/{id}                  edit fields (expected_version optional)
-PATCH  /tasks/{id}/status           move a task; validated server-side
+PATCH  /tasks/{id}/status           move a task; validated server-side (X-Dry-Run: 1 checks without writing)
+POST   /tasks/status-batch          many moves, one result each, {items: [{task_id, status, comment?, expected_version?}]}
 PATCH  /tasks/{id}/assign           leader: reassign
 POST   /tasks/{id}/reject           leader: back to in_progress, comment required
+POST   /tasks/{id}/approve          lead or review bot: close a task in review, {note}
+POST   /tasks/{id}/send-back        lead or review bot: review comment, rejected, back to its lane and queue tag, {note, route_tag?}
+POST   /tasks/{id}/reopen           lead: done back to in_review within 7 days, {reason?}
+GET    /tasks/review-queue          tasks in review with hand-back, PRs, criteria, hours; ?side ?reviewable
 POST   /tasks/{id}/claim            take or renew a lease (backlog or to_do moves to in_progress); 409 if someone holds it
 POST   /tasks/{id}/criteria/{n}/take  take one part: a subtask for criterion n, claimed for you
 POST   /tasks/{id}/release          drop your claim
@@ -630,7 +690,7 @@ POST   /tasks/{id}/files            upload (multipart field "upload")
 GET    /tasks/{id}/files/{fid}      download; DELETE to remove
 POST   /tasks/{id}/context          link a repo file or page; DELETE to remove
 GET    /library                     documents and linked files, ?q ?repo ?kind
-POST   /users/{id}/tokens           admin: issue a bot token
+POST   /users/{id}/tokens           admin: issue a bot token (agent_name; review_sides for a review bot)
 GET    /notifications               yours (?unread, ?order=asc|desc, ?expand); /count; POST /read {ids | all}
 GET    /notifications/preferences   your email settings; PATCH to change (browser only)
 POST   /notifications/test          send yourself a test email
@@ -653,6 +713,8 @@ POST   /feedback/{id}/vote          your "+1" (people only); DELETE takes it bac
 POST   /feedback/{id}/comments      reply: {body}
 POST   /feedback/{id}/task          lead: make a task from the post and link the two
 GET    /feedback/visibility         {visible}; PUT {visible} (admin, browser only)
+POST   /claude/fleet                the agent fleet push (signed like /claude/status)
+GET    /claude/fleet                admin: run mode, seats, a day of push lines; ?history_hours=0..24
 GET    /kpi/team   /kpi/me   /kpi/programmer/{id}
 GET    /health
 ```
@@ -794,7 +856,21 @@ who held it last.
   (`gmail_forwarding`, `parser_miss`, `notice`); false when a team member's
   hold gets it. The relay sends the email to the admin's Telegram only on
   true, so a member's login code reaches that member alone.
-- Both machine endpoints check `X-Relay-Signature: sha256=<HMAC-SHA256 of the
+- **Agent fleet (admins only).** A job on the coding server posts the run mode
+  and every registered agent seat to `POST /claude/fleet` every 5 minutes:
+  `{sent_at, mode: {mode, why, since, forced_until, forced_by}, seats: [{name,
+  server, role, state, account, mode, task, progress_at, owner, reach,
+  hub_agent, aliases}], unregistered}`. The hub keeps the pushes of the last
+  `CLAUDE_FLEET_KEEP_HOURS` (24); the newest is the live view. The page shows
+  a section to admins with the mode, an UNREGISTERED badge when agents run
+  without a registry entry, the time of the last push (stale after
+  `CLAUDE_FLEET_STALE_MINUTES`, 20) and the seats grouped by server and role;
+  how to reach a seat unfolds on hover or focus. `GET /claude/fleet` answers
+  the same to admins (`qhub fleet`). A task whose live claim belongs to an
+  agent with a seat (`hub_agent` or one of its `aliases`) shows admins that
+  seat's role and mode (`seat` on the task); the label comes from the newest
+  push and nothing is stored per task. Others get `seat: null`.
+- The machine endpoints check `X-Relay-Signature: sha256=<HMAC-SHA256 of the
   raw body>` with `CLAUDE_RELAY_SECRET`, refuse a `sent_at` older than 10
   minutes, and answer 404 until the secret is set. Relayed emails are deleted
   after `CLAUDE_ITEM_HOURS` (24). The relay sends short names (`a1`, `a2`,
@@ -865,10 +941,13 @@ Backend settings come from the environment (or a `backend/.env` file):
 | `RATE_LOGIN_PER_MINUTE` | `5` | Per address and email |
 | `RATE_TOKEN_READS_PER_MINUTE` / `RATE_TOKEN_WRITES_PER_MINUTE` | `300` / `60` | Per token |
 | `LINT_BLOCKED_ID_PREFIXES` | empty | Task ID prefixes the text check refuses |
+| `REVIEW_TAGS` | `cs-queue-*,cs-fallback` | Tag patterns a review bot may add or remove |
 | `LOGS_GRAFANA_URL` / `LOGS_LOKI_UID` / `LOGS_GRAFANA_TOKEN` | empty | Grafana base URL, Loki datasource UID, Viewer service-account token; logs stay off until all three are set |
 | `LOGS_CF_CLIENT_ID` / `LOGS_CF_CLIENT_SECRET` | empty | Cloudflare Access service token, when Grafana sits behind Access |
 | `LOGS_RATE_PER_MINUTE` / `LOGS_TIMEOUT_SECONDS` / `LOGS_MAX_BYTES` | `30` / `20` / `8000000` | Log queries per person per minute, Loki timeout, largest answer read |
-| `CLAUDE_RELAY_SECRET` | empty | Signs `/claude/ingest` and `/claude/status`; both answer 404 while empty |
+| `CLAUDE_RELAY_SECRET` | empty | Signs `/claude/ingest`, `/claude/status` and `POST /claude/fleet`; they answer 404 while empty |
+| `CLAUDE_FLEET_KEEP_HOURS` / `CLAUDE_FLEET_STALE_MINUTES` | `24` / `20` | How long fleet pushes are kept; when the newest shows as stale |
+| `STATUS_BATCH_MAX` | `100` | Most moves in one `POST /tasks/status-batch` |
 | `CLAUDE_ALERT_TELEGRAM_TOKEN` / `CLAUDE_ALERT_TELEGRAM_CHAT` | empty | Where relay alerts go; page only while empty |
 | `CLAUDE_HOLD_MINUTES` / `CLAUDE_CODE_MINUTES` / `CLAUDE_ITEM_HOURS` | `5` / `10` / `24` | Hold length, when a code shows as expired, when relayed emails are deleted |
 

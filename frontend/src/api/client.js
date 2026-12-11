@@ -153,6 +153,7 @@ export const api = {
   claudeRelease: (name) => request(`/claude/accounts/${encodeURIComponent(name)}/release`, { method: 'POST' }),
   claudeSignedIn: (name) => request(`/claude/accounts/${encodeURIComponent(name)}/signed-in`, { method: 'POST' }),
   claudeReveal: (itemId) => request(`/claude/items/${itemId}/reveal`, { method: 'POST' }),
+  claudeFleet: () => request('/claude/fleet'),
   // The feedback board (page /team-feedback). Hidden from the team until an
   // admin shows it; while hidden, everyone else gets 404 from these calls.
   feedbackVisibility: () => request('/feedback/visibility'),

@@ -19,9 +19,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.deps import (
-    BOT_DEFAULT_SCOPES, BOT_SCOPES, WORKER_BOT_DEFAULT_SCOPES, WORKER_BOT_SCOPES, DbSession, require_admin, require_leader,
-)
+from app.deps import REVIEW_SCOPE, DbSession, bot_scopes, require_admin, require_leader
 from app.paging import Page, count_rows
 from app.models import (
     CLOSED_STATUSES,
@@ -168,8 +166,7 @@ def create_user(
     _assert_email_free(db, email)
     _assert_handle_free(db, payload.handle)
     is_bot = payload.account_type is AccountType.bot
-    if payload.can_work and not is_bot:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="can_work: only a bot account takes this switch")
+    _check_bot_switches(is_bot, payload.can_work, payload.can_review)
 
     if is_bot:
         # A bot proposes work; it never leads, administers or logs in.
@@ -193,6 +190,7 @@ def create_user(
         wip_limit=payload.wip_limit or 2,
         account_type=payload.account_type,
         can_work=bool(payload.can_work and is_bot),
+        can_review=bool(payload.can_review and is_bot),
     )
     user.set_roles(roles)
     db.add(user)
@@ -222,8 +220,8 @@ def update_user(
         fields["sides"] = [s.value if hasattr(s, "value") else s for s in fields["sides"]]
 
     new_roles = user.effective_roles
-    if fields.get("can_work") and not user.is_bot:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="can_work: only a bot account takes this switch")
+    _check_bot_switches(user.is_bot, fields.get("can_work", user.can_work), fields.get("can_review", user.can_review),
+                        changed={k for k in ("can_work", "can_review") if fields.get(k)})
     if roles_in is not None or role_in is not None:
         if user.is_bot:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="A bot's role cannot change")
@@ -241,10 +239,12 @@ def update_user(
             setattr(user, field, value)
     user.set_roles(new_roles)
 
-    if fields.get("can_work") is False and user.is_bot:
-        # Back to propose-only: its tokens lose the member scopes.
+    if user.is_bot and any(k in fields for k in ("can_work", "can_review")):
+        # A switch changed what the bot is: its tokens keep only the scopes the
+        # new kind may hold (back to propose-only loses the member scopes).
+        allowed, _ = bot_scopes(user)
         for token in db.scalars(select(ApiToken).where(ApiToken.user_id == user.id)):
-            kept = sorted(set(token.scopes or []) & set(BOT_SCOPES))
+            kept = sorted(set(token.scopes or []) & set(allowed))
             if kept != sorted(token.scopes or []):
                 token.scopes = kept
                 if not kept and token.revoked_at is None:
@@ -260,6 +260,20 @@ def update_user(
     db.commit()
     db.refresh(user)
     return _to_admin_out(user, _open_task_counts(db))
+
+
+def _check_bot_switches(is_bot: bool, can_work, can_review, changed: set[str] | None = None) -> None:
+    """Both switches are for bots only, and a bot either works or reviews:
+    a reviewer that also works could close its own work."""
+    for name, on in (("can_work", can_work), ("can_review", can_review)):
+        if on and not is_bot and (changed is None or name in changed):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail=f"{name}: only a bot account takes this switch")
+    if can_work and can_review:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A bot either works tasks (can_work) or reviews them (can_review), not both",
+        )
 
 
 @router.put("/{user_id}/logs-access", response_model=UserAdminOut)
@@ -311,9 +325,11 @@ def issue_bot_token(
 ) -> ApiTokenCreated:
     """Issue a token for a bot. A plain bot's scopes are limited to reading,
     proposing tasks and commenting on its own proposals; a bot with `can_work`
-    may also hold the member scopes. `agent_name` binds the token to one agent:
-    several agents can then share the bot and each keeps its own claims, `mine`
-    and notifications."""
+    may also hold the member scopes; a bot with `can_review` holds reading,
+    `tasks:review` and commenting, and its token names one agent and the task
+    sides it may act on (`review_sides`). `agent_name` binds the token to one
+    agent: several agents can then share the bot and each keeps its own claims,
+    `mine` and notifications."""
     user = _get_user_or_404(db, user_id)
     if not user.is_bot:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not a bot account")
@@ -322,18 +338,30 @@ def issue_bot_token(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"expires_days: at most {settings.api_token_max_days}",
         )
-    allowed = WORKER_BOT_SCOPES if user.is_worker_bot else BOT_SCOPES
     # With no scopes sent, a bot gets its usual set, without the feedback
     # scopes: those an admin gives by name.
-    usual = WORKER_BOT_DEFAULT_SCOPES if user.is_worker_bot else BOT_DEFAULT_SCOPES
+    allowed, usual = bot_scopes(user)
     scopes = payload.scopes if payload.scopes is not None else list(usual)
     extra = sorted(set(scopes) - set(allowed))
     if extra or not scopes:
-        who = "a bot that works tasks" if user.is_worker_bot else "a bot"
+        who = ("a bot that works tasks" if user.is_worker_bot else
+               "a review bot" if user.is_review_bot else "a bot")
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"scopes: {who} may hold only {sorted(allowed)}" if extra else "scopes: pick at least one",
         )
+    review_sides = sorted({s.value for s in payload.review_sides or []})
+    if REVIEW_SCOPE in scopes:
+        # The reviewer rules compare agent names and sides, so both are fixed on the token.
+        if not payload.agent_name:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail="agent_name: a review token acts as one named agent")
+        if not review_sides:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail="review_sides: name the task sides this review token may act on, e.g. [\"be\", \"fe\"]")
+    elif payload.review_sides is not None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail="review_sides: only a token with the 'tasks:review' scope takes sides")
     now = utcnow()
     full, prefix, secret_hash = new_api_token()
     row = ApiToken(
@@ -345,6 +373,7 @@ def issue_bot_token(
         created_at=now,
         expires_at=now + timedelta(days=payload.expires_days),
         agent_name=payload.agent_name,
+        review_sides=review_sides or None,
     )
     db.add(row)
     db.commit()

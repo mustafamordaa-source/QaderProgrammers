@@ -89,6 +89,8 @@ class UserOut(ORMModel):
     account_type: AccountType = AccountType.person
     # A bot an admin lets work tasks like a member.
     can_work: bool = False
+    # A bot an admin lets approve or send back agent work (app/review.py).
+    can_review: bool = False
     is_active: bool
     created_at: datetime
     handle: str | None = None
@@ -140,6 +142,8 @@ class UserCreate(_ProfileFields):
     account_type: AccountType = AccountType.person
     # Bots only: let the bot work tasks like a member.
     can_work: bool = False
+    # Bots only: let the bot review agent work. Never with can_work.
+    can_review: bool = False
 
     @field_validator("name")
     @classmethod
@@ -158,6 +162,8 @@ class UserUpdate(_ProfileFields):
     is_active: bool | None = None
     # Bots only: let the bot work tasks like a member.
     can_work: bool | None = None
+    # Bots only: let the bot review agent work. Never with can_work.
+    can_review: bool | None = None
     logs_access: bool | None = None
 
     @field_validator("name")
@@ -189,6 +195,8 @@ class ApiTokenCreate(BaseModel):
     # Bot tokens only: the one agent this token acts as (for example cs-agent-b).
     agent_name: str | None = Field(default=None, min_length=2, max_length=80,
                                    pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    # Review bot tokens only: the task sides it may approve, send back and tag.
+    review_sides: list[Side] | None = None
 
 
 class ApiTokenOut(ORMModel):
@@ -201,6 +209,7 @@ class ApiTokenOut(ORMModel):
     last_used_at: datetime | None
     revoked_at: datetime | None
     agent_name: str | None = None
+    review_sides: list[str] | None = None
 
 
 class ApiTokenCreated(ApiTokenOut):
@@ -572,6 +581,20 @@ class TaskOut(ORMModel):
     people: list["PersonOn"] = []
     parts_total: int = 0
     parts_taken: int = 0
+    # A live claim's last activity (the lease follows activity); null without one.
+    claim_idle_since: datetime | None = None
+    # Admins only: the claiming agent's seat in the fleet view (role and mode),
+    # from the newest fleet push; null when the agent has no seat.
+    seat: "SeatLabel | None" = None
+
+
+class SeatLabel(BaseModel):
+    seat: str | None = None
+    role: str | None = None
+    mode: str | None = None
+    state: str | None = None
+    as_of: str | None = None
+    stale: bool = False
 
 
 class PersonOn(BaseModel):
@@ -866,6 +889,28 @@ class StatusChangeRequest(BaseModel):
     expected_version: int | None = None
 
 
+class StatusBatchItem(BaseModel):
+    task_id: int
+    status: TaskStatus
+    comment: str | None = Field(default=None, max_length=2_000)
+    expected_version: int | None = None
+
+
+class StatusBatchRequest(BaseModel):
+    items: list[StatusBatchItem] = Field(min_length=1)
+
+
+class StatusBatchResult(BaseModel):
+    task_id: int
+    # moved, or error (nothing changed on this task; `code` and `error` say why)
+    result: str
+    code: int = 200
+    error: str | None = None
+    from_status: TaskStatus | None = None
+    status: TaskStatus | None = None
+    version: int | None = None
+
+
 class RejectRequest(BaseModel):
     to_status: TaskStatus = TaskStatus.in_progress
     comment: str = Field(min_length=1, max_length=2_000)
@@ -877,6 +922,79 @@ class RejectRequest(BaseModel):
         if not v:
             raise ValueError("A rejection comment is required")
         return v
+
+
+class _ReviewNote(BaseModel):
+    note: str = Field(min_length=1, max_length=4_000)
+    expected_version: int | None = None
+
+    @field_validator("note")
+    @classmethod
+    def _require_note(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("A note is required")
+        return v
+
+
+class ApproveRequest(_ReviewNote):
+    """Close a task in review; `note` becomes the close comment."""
+
+
+class SendBackRequest(_ReviewNote):
+    """Send a task in review back to its queue; `note` becomes a review comment.
+    `route_tag` overrides the queue tag taken from the last hand-back agent."""
+
+    route_tag: str | None = Field(default=None, max_length=60)
+
+
+class ReopenRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=2_000)
+
+
+class ReviewHandback(BaseModel):
+    author: str
+    is_bot: bool
+    agent_name: str | None = None
+    at: datetime
+
+
+class ReviewPr(BaseModel):
+    repo: str
+    ref: str
+    url: str | None = None
+    state: str | None = None
+    base_ref: str | None = None
+    merged_at: datetime | None = None
+
+
+class ReviewQueueItem(BaseModel):
+    """One task in review, with what a reviewer checks before a close."""
+
+    id: int
+    title: str
+    version: int
+    side: Side | None = None
+    kind: TaskKind = TaskKind.task
+    tags: list[str] = []
+    assignees: list[str] = []
+    people_assigned: bool = False
+    restricted: bool = False
+    assign_only: bool = False
+    last_handback: ReviewHandback | None = None
+    prs: list[ReviewPr] = []
+    criteria_total: int = 0
+    criteria_met: int = 0
+    criteria_dropped: int = 0
+    criteria_open: int = 0
+    open_questions: int = 0
+    children_open: int = 0
+    blocked_by: list[int] = []
+    in_review_since: datetime | None = None
+    hours_in_review: float | None = None
+    # For a review bot: may it approve or send this back, and if not, why.
+    reviewable: bool = False
+    review_block: str | None = None
 
 
 class ClaimRequest(BaseModel):

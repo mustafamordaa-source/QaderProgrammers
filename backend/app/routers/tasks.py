@@ -18,16 +18,19 @@ from __future__ import annotations
 
 import re
 from datetime import timedelta
+from typing import Annotated
 
 from pydantic import ValidationError
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import and_, case, func, or_, select, update
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, object_session, selectinload
 
-from app import lint
+from app import fleet, lint
 from app.config import settings
-from app.deps import Auth, AuthCtx, DbSession, require_leader, require_scope
+from app import review
+from app.deps import REVIEW_SCOPE, Auth, AuthCtx, DbSession, require_any_scope, require_leader, require_scope
 from app.events import record
 from app.paging import Page
 from app.models import (
@@ -42,6 +45,8 @@ from app.models import (
     DeployState,
     EventType,
     GitLink,
+    GitLinkKind,
+    Side,
     Task,
     TaskDoc,
     TaskEvent,
@@ -50,6 +55,15 @@ from app.models import (
     utcnow,
 )
 from app.schemas import (
+    ApproveRequest,
+    ReopenRequest,
+    ReviewHandback,
+    ReviewPr,
+    ReviewQueueItem,
+    SendBackRequest,
+    StatusBatchRequest,
+    StatusBatchResult,
+    SeatLabel,
     ClaimOut,
     ClaimRequest,
     ContextOut,
@@ -282,6 +296,12 @@ def _out(task: Task, model=TaskOut, user: User | None = None, **extra):
     row.people = _people_on(task)
     row.parts_total = row.criteria_total
     row.parts_taken = sum(1 for c in task.criteria if _part_holder(c) is not None)
+    if task.claim_is_live(utcnow()):
+        row.claim_idle_since = _idle_since(task)
+        if user is not None and user.is_admin and task.claim_agent:
+            db = object_session(task)
+            label = fleet.labels(db).get(task.claim_agent) if db is not None else None
+            row.seat = SeatLabel(**label) if label else None
     if user is not None:
         now = utcnow()
         code, text = _claim_block(task, user, now)
@@ -293,6 +313,15 @@ def _out(task: Task, model=TaskOut, user: User | None = None, **extra):
     for key, value in extra.items():
         setattr(row, key, value)
     return row
+
+
+def _idle_since(task: Task):
+    """When the holder last did something on the task. Each activity pushes the
+    lease to `claim_idle_free_hours` from then (app.claims), so the lease end
+    tells the time of the last activity."""
+    if task.claim_expires_at is None:
+        return None
+    return task.claim_expires_at - timedelta(hours=settings.claim_idle_free_hours)
 
 
 def _detail(task: Task, user: User | None = None) -> TaskDetailOut:
@@ -504,6 +533,23 @@ def _mark_part_done(db: Session, auth: Auth, task: Task) -> None:
             c.checked_at = utcnow()
             record(db, auth, task_id=parent.id, event_type=EventType.criterion_changed,
                    data={"n": c.n, "state": ["open", "met"], "via": task.id})
+            _touch(parent)
+
+
+def _unmark_part_done(db: Session, auth: Auth, task: Task) -> None:
+    """A reopened subtask opens the part its close marked met on the parent."""
+    parent = task.parent
+    if parent is None or parent.status in CLOSED_STATUSES:
+        return
+    for c in parent.criteria:
+        if c.subtask_id == task.id and c.state is CriterionState.met:
+            c.state = CriterionState.open
+            c.evidence = None
+            c.checked_by = None
+            c.checked_kind = None
+            c.checked_at = None
+            record(db, auth, task_id=parent.id, event_type=EventType.criterion_changed,
+                   data={"n": c.n, "state": ["met", "open"], "via": task.id, "reopened": True})
             _touch(parent)
 
 
@@ -914,6 +960,11 @@ def list_tasks(
                                  description="Comma list of students, teachers, parents, managers, admins, team, none"),
     requested_by: str | None = Query(default=None, max_length=80,
                                      description="Comma list of managers, stakeholders, team, scan, none"),
+    claimed: bool = Query(default=False, description="Only tasks with a live claim"),
+    idle_hours: float | None = Query(
+        default=None, ge=0, le=24 * 30,
+        description="Only live claims with no activity by the holder for at least this many hours (implies claimed)",
+    ),
 ) -> list[TaskOut]:
     """Tasks you can see, newest first. Send `page` and/or `page_size` to read a
     page at a time; the totals come back in the X-Total-* headers.
@@ -929,7 +980,7 @@ def list_tasks(
         mine=mine, ready=ready, q=q, include_closed=include_closed, created_kind=created_kind,
         created_by=created_by, from_bots=from_bots, kind=kind, parent_id=parent_id, pool=pool,
         my_sides=my_sides, area=area, lane=lane, priority=priority, kinds=kinds, subtasks=subtasks,
-        audience=audience, requested_by=requested_by,
+        audience=audience, requested_by=requested_by, claimed=claimed, idle_hours=idle_hours,
     )
     asked_ids = _asked_ids(db, user, awaiting_decision, to)
     if awaiting_decision:
@@ -1048,13 +1099,20 @@ def _filtered(
     db: Session, user: User, now, *, status_filter=None, statuses=None, assignee_id=None, side=None,
     mine=False, ready=False, q=None, include_closed=True, created_kind=None, created_by=None,
     from_bots=False, kind=None, parent_id=None, pool=None, my_sides=False, area=None, lane=None,
-    priority=None, kinds=None, subtasks="all", audience=None, requested_by=None,
+    priority=None, kinds=None, subtasks="all", audience=None, requested_by=None, claimed=False, idle_hours=None,
 ):
     """The SQL part of the task filters, shared by the list and the facets."""
     stmt = select(Task)
     visible = _visible_filter(user)
     if visible is not None:
         stmt = stmt.where(visible)
+
+    if claimed or idle_hours is not None:
+        stmt = stmt.where(Task.claimed_by.is_not(None), Task.claim_expires_at > now)
+    if idle_hours is not None:
+        # Last activity = lease end minus the idle window (see _idle_since).
+        latest_end = now + timedelta(hours=settings.claim_idle_free_hours - idle_hours)
+        stmt = stmt.where(Task.claim_expires_at <= latest_end)
 
     mine_filter = or_(Task.assignee_1_id == user.id, Task.assignee_2_id == user.id)
     if mine:
@@ -1696,6 +1754,67 @@ def remove_link(
     return _detail(_get_task_or_404(db, task.id), auth.user)
 
 
+def _review_item(task: Task, auth: Auth, now) -> ReviewQueueItem:
+    total, open_, questions = _counts(task)
+    last = review.last_handback(task)
+    entered = [e.timestamp for e in task.events if e.to_status is S.in_review]
+    since = max(entered) if entered else None
+    if auth.reviews:
+        block = review.review_block(task, auth)
+    else:
+        block = None if auth.user.is_lead and not auth.user.is_bot else "Only a lead or a review bot reviews"
+    return ReviewQueueItem(
+        id=task.id, title=task.title, version=task.version, side=task.side, kind=task.kind,
+        tags=list(task.tags or []),
+        assignees=[u.handle or u.name for u in (task.assignee_1, task.assignee_2) if u],
+        people_assigned=any(u is not None and not u.is_bot for u in (task.assignee_1, task.assignee_2)),
+        restricted=bool(task.restricted), assign_only=bool(task.assign_only),
+        last_handback=ReviewHandback(author=_handle(last.author), is_bot=last.author.is_bot,
+                                     agent_name=last.agent_name, at=last.created_at) if last else None,
+        prs=[ReviewPr(repo=g.repo, ref=g.ref, url=g.url, state=g.state, base_ref=g.base_ref, merged_at=g.merged_at)
+             for g in task.git_links if g.kind is GitLinkKind.pr],
+        criteria_total=total,
+        criteria_met=sum(1 for c in task.criteria if c.state is CriterionState.met),
+        criteria_dropped=sum(1 for c in task.criteria if c.state is CriterionState.dropped),
+        criteria_open=open_, open_questions=questions,
+        children_open=sum(1 for c in task.children if c.status not in CLOSED_STATUSES),
+        blocked_by=task.open_blockers(),
+        in_review_since=since,
+        hours_in_review=round((now - since).total_seconds() / 3600, 1) if since else None,
+        reviewable=block is None, review_block=block,
+    )
+
+
+@router.get("/review-queue", response_model=list[ReviewQueueItem])
+def review_queue(
+    auth: AuthCtx,
+    db: DbSession,
+    response: Response,
+    paging: Page,
+    side: str | None = Query(default=None, description="Comma-separated sides, e.g. be,fe"),
+    reviewable: bool = Query(default=False, description="Only tasks the caller may approve or send back"),
+) -> list[ReviewQueueItem]:
+    """Every task in review the caller can see, oldest in review first, with
+    what a close needs: the last hand-back, PR links and their state, criteria
+    counts, open questions and hours in review."""
+    stmt = select(Task).where(Task.status == S.in_review).options(
+        selectinload(Task.events), selectinload(Task.comments), selectinload(Task.criteria),
+        selectinload(Task.git_links),
+    )
+    visible = _visible_filter(auth.user)
+    if visible is not None:
+        stmt = stmt.where(visible)
+    sides = _comma(side, Side, "side")
+    if sides:
+        stmt = stmt.where(Task.side.in_(sides))
+    now = utcnow()
+    rows = [_review_item(t, auth, now) for t in db.scalars(stmt.order_by(Task.id))]
+    if reviewable:
+        rows = [r for r in rows if r.reviewable]
+    rows.sort(key=lambda r: (r.in_review_since or now, r.id))
+    return paging.slice(rows, response) if paging.on else rows
+
+
 @router.get("/{task_id}", response_model=TaskDetailOut)
 def get_task(task_id: int, auth: AuthCtx, db: DbSession) -> TaskDetailOut:
     task = _get_task_or_404(db, task_id)
@@ -1868,20 +1987,77 @@ _WORKER_FIELDS = {"summary", "tags", "areas", "side", "area", "audience"}
 _LINTED = {"title", "description", "summary"}
 
 
+# --- dry run: X-Dry-Run: 1 ------------------------------------------------------
+# The status change, PATCH /tasks/{id}, approve, send-back and the status batch
+# take the header. The route runs every check and every change inside its
+# transaction, reads back what it would write, then rolls back: same refusals
+# (403, 409, 422) as the real call, and nothing is stored.
+
+
+def _dry_run_header(x_dry_run: Annotated[str | None, Header()] = None) -> bool:
+    return (x_dry_run or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+DryRun = Annotated[bool, Depends(_dry_run_header)]
+
+
+def _marks(db: Session) -> tuple[int, int]:
+    """The newest event and notification ids before a dry run starts."""
+    return (db.scalar(select(func.max(TaskEvent.id))) or 0, db.scalar(select(func.max(Notification.id))) or 0)
+
+
+def _would(db: Session, marks: tuple[int, int]) -> dict:
+    """What the dry run wrote so far in its transaction: events and how many
+    notifications of each kind (no recipients)."""
+    db.flush()
+    events = [
+        {"task_id": e.task_id, "event": e.event_type.value,
+         "from_status": e.from_status.value if e.from_status else None,
+         "to_status": e.to_status.value if e.to_status else None}
+        for e in db.scalars(select(TaskEvent).where(TaskEvent.id > marks[0]).order_by(TaskEvent.id))
+    ]
+    notes: dict[str, int] = {}
+    for n in db.scalars(select(Notification).where(Notification.id > marks[1])):
+        notes[n.kind.value] = notes.get(n.kind.value, 0) + 1
+    return {"events": events, "notifications": notes}
+
+
+def _dry_answer(db: Session, marks: tuple[int, int], task: Task, user: User) -> JSONResponse:
+    would = _would(db, marks)
+    body = {"dry_run": True, "would": would,
+            "task": _detail(_get_task_or_404(db, task.id), user).model_dump(mode="json")}
+    db.rollback()
+    return JSONResponse(body, headers={"X-Dry-Run": "1"})
+
+
 @router.patch("/{task_id}", response_model=TaskDetailOut)
 def update_task(
     task_id: int,
     payload: TaskUpdate,
     db: DbSession,
-    auth: Auth = Depends(require_scope("tasks:write")),
+    dry_run: DryRun,
+    auth: Auth = Depends(require_any_scope("tasks:write", REVIEW_SCOPE)),
 ) -> TaskDetailOut:
+    marks = _marks(db) if dry_run else None
     task = _get_task_or_404(db, task_id)
     user = auth.user
     _assert_visible(task, user)
     fields = payload.model_dump(exclude_unset=True)
     _check_version(task, fields.pop("expected_version", None))
 
-    if not user.is_lead:
+    if auth.reviews:
+        # A review bot routes work with queue tags and changes nothing else.
+        if set(fields) - {"tags"}:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="A review bot changes only a task's queue tags")
+        if task.status in CLOSED_STATUSES:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The task is closed")
+        reason = review.tag_block(task, auth, list(task.tags or []), list(fields.get("tags") or []))
+        if reason:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=reason)
+    elif not auth.has("tasks:write"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This API token lacks the 'tasks:write' scope")
+    elif not user.is_lead:
         _assert_worker(task, user)
         if task.status in CLOSED_STATUSES:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The task is closed")
@@ -1926,6 +2102,8 @@ def update_task(
     if changes:
         record(db, auth, task_id=task.id, event_type=EventType.field_changed, data=changes)
         _touch(task)
+    if dry_run:
+        return _dry_answer(db, marks, task, auth.user)
     db.commit()
     return _detail(_get_task_or_404(db, task.id), auth.user)
 
@@ -1943,31 +2121,114 @@ def change_status(
     task_id: int,
     payload: StatusChangeRequest,
     db: DbSession,
-    auth: Auth = Depends(require_scope("tasks:write")),
+    dry_run: DryRun,
+    auth: Auth = Depends(require_any_scope("tasks:write", REVIEW_SCOPE)),
 ) -> TaskDetailOut:
+    marks = _marks(db) if dry_run else None
+    task = _status_move(db, auth, task_id, payload)
+    if dry_run:
+        return _dry_answer(db, marks, task, auth.user)
+    db.commit()
+    return _detail(_get_task_or_404(db, task.id), auth.user)
+
+
+def _status_move(db: Session, auth: Auth, task_id: int, payload: StatusChangeRequest) -> Task:
+    """The checks and the move of PATCH /tasks/{id}/status, no commit. Every
+    refusal raises before the first change, so a refused move leaves the
+    session as it was (the status batch relies on this)."""
     task = _get_task_or_404(db, task_id)
     user = auth.user
     _assert_visible(task, user)
     _check_version(task, payload.expected_version)
 
-    try:
-        check_transition(
-            current=task.status,
-            target=payload.status,
-            role=user.work_role,
-            is_assignee=_is_worker(task, user),
-            resume_status=task.resume_status,
-        )
-    except TransitionError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+    if auth.reviews:
+        _assert_review_move(task, auth, payload.status)
+    else:
+        if not auth.has("tasks:write"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="This API token lacks the 'tasks:write' scope")
+        try:
+            check_transition(
+                current=task.status,
+                target=payload.status,
+                role=user.work_role,
+                is_assignee=_is_worker(task, user),
+                resume_status=task.resume_status,
+            )
+        except TransitionError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
 
-    from_status = task.status
     target = payload.status
-    if (from_status is S.in_progress and target is S.to_do and not user.is_lead
+    if (task.status is S.in_progress and target is S.to_do and not user.is_lead
             and _claim_origin(task) is S.backlog):
         # Planning is a lead's call: work claimed from the backlog goes back there.
         target = S.backlog
-    comment = lint.clean(payload.comment, field="comment")
+    _apply_move(db, auth, task, target, lint.clean(payload.comment, field="comment"))
+    return task
+
+
+@router.post("/status-batch", response_model=list[StatusBatchResult])
+def status_batch(
+    payload: StatusBatchRequest,
+    db: DbSession,
+    response: Response,
+    dry_run: DryRun,
+    auth: Auth = Depends(require_any_scope("tasks:write", REVIEW_SCOPE)),
+) -> list[StatusBatchResult]:
+    """Many status changes in one call, each with the same rules as
+    PATCH /tasks/{id}/status (a review bot's limits included) and its own
+    `expected_version`. Each task gets its own result: a refused one changes
+    nothing and the others still move. A task may appear once per call. With
+    X-Dry-Run: 1 the answer says what would move and nothing is stored."""
+    if len(payload.items) > settings.status_batch_max:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail=f"At most {settings.status_batch_max} tasks per call; send the rest in another call.")
+    ids = [i.task_id for i in payload.items]
+    twice = sorted({i for i in ids if ids.count(i) > 1})
+    if twice:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail="A task appears more than once: " + ", ".join(f"#{i}" for i in twice))
+    results: list[StatusBatchResult] = []
+    for item in payload.items:
+        before = db.get(Task, item.task_id)
+        from_status = before.status if before is not None else None
+        try:
+            task = _status_move(db, auth, item.task_id, StatusChangeRequest(
+                status=item.status, comment=item.comment, expected_version=item.expected_version))
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+            results.append(StatusBatchResult(task_id=item.task_id, result="error", code=exc.status_code,
+                                             error=detail))
+            continue
+        db.flush()
+        results.append(StatusBatchResult(task_id=task.id, result="moved", from_status=from_status,
+                                         status=task.status, version=task.version))
+    if dry_run:
+        db.rollback()
+        response.headers["X-Dry-Run"] = "1"
+    else:
+        db.commit()
+    return results
+
+
+def _assert_review_move(task: Task, auth: Auth, target: TaskStatus) -> None:
+    """A review bot approves (to done) or sends back (to in_progress) a task in
+    review, within the limits of app/review.py; nothing else."""
+    if target not in (S.done, S.in_progress):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="A review bot only closes (done) or sends back (in_progress) a task in review")
+    reason = review.review_block(task, auth)
+    if reason:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=reason)
+    if task.status is not S.in_review:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=f"Only a task in review can be approved or sent back (task is '{task.status.value}')")
+
+
+def _apply_move(db: Session, auth: Auth, task: Task, target: TaskStatus, comment: str | None) -> None:
+    """Move `task` to `target` after the caller checked who may: the state
+    checks, the events, the family roll-up and the notifications. No commit."""
+    from_status = task.status
     now = utcnow()
 
     if target is S.in_progress and from_status is not S.in_review:
@@ -2001,6 +2262,11 @@ def change_status(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="A reason is required to drop a task",
         )
+    if from_status is S.in_review and target is S.in_progress and not (comment or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A comment is required when sending a task back out of review",
+        )
 
     if target in PARKING and from_status in PARKABLE:
         task.resume_status = from_status
@@ -2021,11 +2287,6 @@ def change_status(
                from_status=from_status, to_status=S.done, timestamp=now)
     elif from_status is S.in_review and target is S.in_progress:
         # A leader moving a task out of review is a rejection for the KPIs.
-        if not (comment or "").strip():
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="A comment is required when sending a task back out of review",
-            )
         record(db, auth, task_id=task.id, event_type=EventType.rejected,
                from_status=from_status, to_status=target, comment=comment, timestamp=now)
     elif target is S.dropped:
@@ -2058,6 +2319,118 @@ def change_status(
         notify(db, auth, users=workers, task=task, kind=NotifyKind.approved, text=comment, agents=worker_agents)
     elif from_status is S.in_review and target is S.in_progress:
         notify(db, auth, users=workers, task=task, kind=NotifyKind.rejected, text=comment, agents=worker_agents)
+
+
+# --- review: approve, send back, reopen, the review queue ----------------------
+
+
+def _review_auth(auth: AuthCtx) -> Auth:
+    """A lead (person) with `tasks:write`, or a review bot's token with `tasks:review`."""
+    if auth.reviews:
+        return auth
+    if auth.user.is_lead and not auth.user.is_bot and auth.has("tasks:write"):
+        return auth
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Only a lead, or a review bot's token with 'tasks:review', approves or sends back")
+
+
+def _review_task(db: Session, auth: Auth, task_id: int, expected_version: int | None) -> Task:
+    task = _get_task_or_404(db, task_id)
+    _assert_visible(task, auth.user)
+    _check_version(task, expected_version)
+    if auth.reviews:
+        _assert_review_move(task, auth, S.done)
+    elif task.status is not S.in_review:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=f"Only a task in review can be approved or sent back (task is '{task.status.value}')")
+    return task
+
+
+def _set_tags(db: Session, auth: Auth, task: Task, tags: list[str]) -> None:
+    if tags == list(task.tags or []):
+        return
+    record(db, auth, task_id=task.id, event_type=EventType.field_changed, data={"tags": [list(task.tags or []), tags]})
+    task.tags = tags
+    _touch(task)
+
+
+@router.post("/{task_id}/approve", response_model=TaskDetailOut)
+def approve_task(task_id: int, payload: ApproveRequest, db: DbSession, dry_run: DryRun,
+                 auth: Auth = Depends(_review_auth)) -> TaskDetailOut:
+    """Close a task in review with `note` as the close comment. Queue tags go,
+    since nobody picks up a closed task."""
+    marks = _marks(db) if dry_run else None
+    task = _review_task(db, auth, task_id, payload.expected_version)
+    note = lint.clean(payload.note, field="note")
+    _apply_move(db, auth, task, S.done, note)
+    _set_tags(db, auth, task, review.strip_queue_tags(list(task.tags or [])))
+    if dry_run:
+        return _dry_answer(db, marks, task, auth.user)
+    db.commit()
+    return _detail(_get_task_or_404(db, task.id), auth.user)
+
+
+@router.post("/{task_id}/send-back", response_model=TaskDetailOut)
+def send_back_task(task_id: int, payload: SendBackRequest, db: DbSession, dry_run: DryRun,
+                   auth: Auth = Depends(_review_auth)) -> TaskDetailOut:
+    """Send a task in review back, in one transaction: `note` goes on the task
+    as a review comment and on the `rejected` event, the owner hears about it,
+    the task returns to its lane (to_do, or backlog when its claim started
+    there) so it can be claimed again, and its queue tag routes it to the agent
+    that wrote the last hand-back."""
+    marks = _marks(db) if dry_run else None
+    task = _review_task(db, auth, task_id, payload.expected_version)
+    note = lint.clean(payload.note, field="note")
+    route = (payload.route_tag or "").strip() or None
+    if route is not None and not review.is_review_tag(route):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail=f"route_tag: not a queue tag ({settings.review_tags})")
+    last = review.last_handback(task)
+    if route is None and last is not None:
+        route = review.queue_tag_for(last.agent_name)
+    origin = _claim_origin(task) or S.to_do
+
+    comment = Comment(task_id=task.id, author_id=auth.user.id, actor_kind=auth.kind, agent_name=auth.agent,
+                      kind=CommentKind.review, body=note, created_at=utcnow())
+    db.add(comment)
+    db.flush()
+    task.comments.append(comment)
+    record(db, auth, task_id=task.id, event_type=EventType.commented,
+           data={"comment_id": comment.id, "kind": CommentKind.review.value})
+    _apply_move(db, auth, task, S.in_progress, note)
+    _apply_move(db, auth, task, origin, "Sent back to the queue")
+    _set_tags(db, auth, task, review.strip_queue_tags(list(task.tags or []), keep=route))
+    if dry_run:
+        return _dry_answer(db, marks, task, auth.user)
+    db.commit()
+    return _detail(_get_task_or_404(db, task.id), auth.user)
+
+
+@router.post("/{task_id}/reopen", response_model=TaskDetailOut)
+def reopen_task(
+    task_id: int,
+    payload: ReopenRequest,
+    db: DbSession,
+    auth: Auth = Depends(require_scope("tasks:write")),
+    lead: User = Depends(require_leader),
+) -> TaskDetailOut:
+    """Lead only: take a done task back to review within REOPEN_DAYS of its
+    close, to undo a wrong close. Records a `reopened` event; the leads hear
+    about the task in review again."""
+    if lead.is_bot:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only a lead reopens a task")
+    task = _get_task_or_404(db, task_id)
+    reason = review.can_reopen(task, utcnow())
+    if reason:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
+    comment = lint.clean(payload.reason, field="reason")
+    task.status = S.in_review
+    _touch(task)
+    record(db, auth, task_id=task.id, event_type=EventType.reopened, from_status=S.done,
+           to_status=S.in_review, comment=comment)
+    _unmark_part_done(db, auth, task)
+    notify(db, auth, users=leads(db), task=task, kind=NotifyKind.review,
+           text=f"Reopened: {comment}" if comment else "Reopened for review")
     db.commit()
     return _detail(_get_task_or_404(db, task.id), auth.user)
 
@@ -2512,6 +2885,9 @@ def add_comment(
     # replies where it was tagged.
     if user.is_bot and task.created_by != user.id and not (
         user.is_worker_bot and (_is_worker(task, user) or _bot_worked_on(task, user))
+    ) and not (
+        # A review bot adds a note or a review on a task it approved or sent back.
+        user.is_review_bot and payload.kind in (CommentKind.note, CommentKind.review) and review.reviewed(task, user)
     ):
         _assert_bot_may_reply(db, user, task, parent, payload.kind)
 

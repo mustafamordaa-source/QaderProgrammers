@@ -45,9 +45,14 @@ SCOPES: dict[str, str] = {
     "tasks:propose": "Propose tasks for a lead to triage (bots)",
     "feedback:read": "Read the feedback board",
     "feedback:write": "Post and comment on the feedback board",
+    "tasks:review": "Approve or send back agent work in review, set queue tags (review bots)",
 }
 FEEDBACK_SCOPES: tuple[str, ...] = ("feedback:read", "feedback:write")
-DEFAULT_TOKEN_SCOPES: tuple[str, ...] = tuple(s for s in SCOPES if s != "tasks:propose")
+# Only a review bot's token carries it; people and other bots never do.
+REVIEW_SCOPE = "tasks:review"
+# What a person may put on a personal token.
+PERSON_SCOPES: tuple[str, ...] = tuple(s for s in SCOPES if s != REVIEW_SCOPE)
+DEFAULT_TOKEN_SCOPES: tuple[str, ...] = tuple(s for s in PERSON_SCOPES if s != "tasks:propose")
 # What a bot token gets when the admin picks no scopes: read, propose, comment
 # on its own proposals.
 BOT_DEFAULT_SCOPES: tuple[str, ...] = ("tasks:read", "tasks:propose", "comments:write")
@@ -57,8 +62,19 @@ BOT_SCOPES: tuple[str, ...] = BOT_DEFAULT_SCOPES + FEEDBACK_SCOPES
 # The most a bot with `can_work` may hold: the member scopes plus proposing.
 # `tasks:create` only lets it file subtasks of work it holds; its top-level
 # tasks stay proposals (see create_task).
-WORKER_BOT_SCOPES: tuple[str, ...] = tuple(SCOPES)
-WORKER_BOT_DEFAULT_SCOPES: tuple[str, ...] = tuple(s for s in SCOPES if s not in FEEDBACK_SCOPES)
+WORKER_BOT_SCOPES: tuple[str, ...] = PERSON_SCOPES
+WORKER_BOT_DEFAULT_SCOPES: tuple[str, ...] = tuple(s for s in PERSON_SCOPES if s not in FEEDBACK_SCOPES)
+# A bot with `can_review`: read, review, and comment on what it reviewed.
+REVIEW_BOT_SCOPES: tuple[str, ...] = ("tasks:read", REVIEW_SCOPE, "comments:write")
+
+
+def bot_scopes(user: User) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(the most a bot's token may hold, what it gets when none are picked)."""
+    if user.is_review_bot:
+        return REVIEW_BOT_SCOPES, REVIEW_BOT_SCOPES
+    if user.is_worker_bot:
+        return WORKER_BOT_SCOPES, WORKER_BOT_DEFAULT_SCOPES
+    return BOT_SCOPES, BOT_DEFAULT_SCOPES
 
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _BAD_AGENT_NAMES = {"", "unknown", "agent", "none", "null"}
@@ -78,6 +94,11 @@ class Auth:
 
     def has(self, scope: str) -> bool:
         return self.kind is ActorKind.human or scope in self.scopes
+
+    @property
+    def reviews(self) -> bool:
+        """A review bot's token with the review scope: the narrow reviewer rules apply."""
+        return self.user.is_review_bot and self.token is not None and REVIEW_SCOPE in self.scopes
 
 
 def _user_from_jwt(raw: str, db: Session) -> User:
@@ -195,6 +216,21 @@ def require_scope(scope: str):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"This API token lacks the '{scope}' scope",
+            )
+        return auth
+
+    return guard
+
+
+def require_any_scope(*scopes: str):
+    """Guard that passes when the token holds at least one of `scopes`."""
+
+    def guard(auth: AuthCtx) -> Auth:
+        if not any(auth.has(s) for s in scopes):
+            wanted = "' or '".join(scopes)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"This API token lacks the '{wanted}' scope",
             )
         return auth
 
