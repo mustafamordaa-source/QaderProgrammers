@@ -164,6 +164,8 @@ class TestStaleClaims:
         row = next(t for t in client.get("/tasks?idle_hours=24", headers=admin_h).json())
         assert row["claim_idle_since"] is not None
         assert client.get("/tasks?claimed=1&idle_hours=40", headers=admin_h).json() == []
+        facets = client.get("/tasks/facets?claimed=1&idle_hours=24", headers=admin_h).json()
+        assert facets["total"] == 1
 
     def test_expired_claims_are_not_listed(self, client, admin_h, agent_a, db_session):
         tid = _import(client, admin_h, "C-4")
@@ -187,6 +189,8 @@ class TestDryRun:
         body = r.json()
         assert body["dry_run"] is True and body["task"]["status"] == "blocked"
         assert [e["event"] for e in body["would"]["events"]] == ["status_changed"]
+        # The task shown is the one after the move, its new event included.
+        assert body["task"]["events"][-1]["event_type"] == "status_changed"
         db_session.expire_all()
         task = db_session.get(Task, tid)
         assert task.status.value == "to_do" and task.version == 1

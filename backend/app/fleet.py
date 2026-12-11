@@ -117,7 +117,9 @@ def store(db: Session, payload: dict) -> ClaudeFleetSnapshot:
 
 
 def latest(db: Session) -> ClaudeFleetSnapshot | None:
-    return db.scalar(select(ClaudeFleetSnapshot).order_by(ClaudeFleetSnapshot.id.desc()).limit(1))
+    # Newest by the sender's clock: a retried older push must not replace a newer one.
+    return db.scalar(select(ClaudeFleetSnapshot).order_by(
+        ClaudeFleetSnapshot.sent_at.desc().nulls_last(), ClaudeFleetSnapshot.id.desc()).limit(1))
 
 
 def is_stale(row: ClaudeFleetSnapshot | None, now: datetime | None = None) -> bool:

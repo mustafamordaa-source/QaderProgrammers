@@ -1240,6 +1240,8 @@ def facets(
     claimable: bool = False,
     audience: str | None = Query(default=None, max_length=80),
     requested_by: str | None = Query(default=None, max_length=80),
+    claimed: bool = False,
+    idle_hours: float | None = Query(default=None, ge=0, le=24 * 30),
 ) -> FacetsOut:
     """Counts for the same filters as GET /tasks: by status, priority, kind,
     side, area and lane, plus how many you can claim. For filter chips and
@@ -1253,7 +1255,7 @@ def facets(
         mine=mine, ready=ready, q=q, include_closed=include_closed, kind=kind, parent_id=parent_id,
         pool=pool, my_sides=my_sides, area=area, lane=lane, priority=priority, kinds=kinds, subtasks=subtasks,
         created_kind=created_kind, created_by=created_by, from_bots=from_bots, audience=audience,
-        requested_by=requested_by,
+        requested_by=requested_by, claimed=claimed, idle_hours=idle_hours,
     )
     stmt = stmt.options(selectinload(Task.criteria), selectinload(Task.children), selectinload(Task.incoming_links))
     if awaiting_decision:
@@ -2006,26 +2008,33 @@ def _marks(db: Session) -> tuple[int, int]:
     return (db.scalar(select(func.max(TaskEvent.id))) or 0, db.scalar(select(func.max(Notification.id))) or 0)
 
 
-def _would(db: Session, marks: tuple[int, int]) -> dict:
-    """What the dry run wrote so far in its transaction: events and how many
-    notifications of each kind (no recipients)."""
+def _would(db: Session, marks: tuple[int, int], task_id: int) -> dict:
+    """What the dry run wrote so far in its transaction on this task: events
+    and how many notifications of each kind (no recipients). The task filter
+    keeps out rows other requests commit meanwhile."""
     db.flush()
     events = [
         {"task_id": e.task_id, "event": e.event_type.value,
          "from_status": e.from_status.value if e.from_status else None,
          "to_status": e.to_status.value if e.to_status else None}
-        for e in db.scalars(select(TaskEvent).where(TaskEvent.id > marks[0]).order_by(TaskEvent.id))
+        for e in db.scalars(select(TaskEvent).where(TaskEvent.id > marks[0], TaskEvent.task_id == task_id)
+                            .order_by(TaskEvent.id))
     ]
     notes: dict[str, int] = {}
-    for n in db.scalars(select(Notification).where(Notification.id > marks[1])):
+    for n in db.scalars(select(Notification).where(Notification.id > marks[1], Notification.task_id == task_id)):
         notes[n.kind.value] = notes.get(n.kind.value, 0) + 1
     return {"events": events, "notifications": notes}
 
 
 def _dry_answer(db: Session, marks: tuple[int, int], task: Task, user: User) -> JSONResponse:
-    would = _would(db, marks)
+    would = _would(db, marks, task.id)
+    # Reload from the open transaction: new events are not on the loaded
+    # task.events until the session expires (the real path commits first).
+    task_id = task.id
+    db.expire_all()
+    task = _get_task_or_404(db, task_id)
     body = {"dry_run": True, "would": would,
-            "task": _detail(_get_task_or_404(db, task.id), user).model_dump(mode="json")}
+            "task": _detail(task, user).model_dump(mode="json")}
     db.rollback()
     return JSONResponse(body, headers={"X-Dry-Run": "1"})
 
