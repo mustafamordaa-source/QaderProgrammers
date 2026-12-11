@@ -609,7 +609,7 @@ def test_migration_keeps_notifications(tmp_path):
     conn.commit()
     conn.close()
 
-    assert migrate.upgrade(url) == "0018"
+    assert migrate.upgrade(url) == "0019"
     conn = sqlite3.connect(path)
     rows = conn.execute("SELECT id, user_id, task_id, feedback_id, kind, for_agent, text, email_state, email_attempts "
                         "FROM notifications ORDER BY id").fetchall()

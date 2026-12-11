@@ -1013,6 +1013,24 @@ class ClaudeRelayState(Base):
     team_visible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
+class ClaudeFleetSnapshot(Base):
+    """One push of the agent fleet from the coding server (POST /claude/fleet):
+    the run mode and every registered seat. The newest row is the live view;
+    rows older than `claude_fleet_keep_hours` are deleted on the next push."""
+
+    __tablename__ = "claude_fleet_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # {"mode": "default", "why": str, "since": iso, "forced_until": iso | None, "forced_by": str | None}
+    mode: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # [{"name", "server", "role", "state", "account", "mode", "task", "progress_at", "owner", "reach",
+    #   "hub_agent", "aliases"}]
+    seats: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
+    unregistered: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
 class ClaudeHold(Base):
     """One person using one account for a few minutes. While it runs, nobody
     else may hold the account, and login emails go to this person only."""

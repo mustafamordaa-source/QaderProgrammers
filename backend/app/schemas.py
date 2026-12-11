@@ -581,6 +581,20 @@ class TaskOut(ORMModel):
     people: list["PersonOn"] = []
     parts_total: int = 0
     parts_taken: int = 0
+    # A live claim's last activity (the lease follows activity); null without one.
+    claim_idle_since: datetime | None = None
+    # Admins only: the claiming agent's seat in the fleet view (role and mode),
+    # from the newest fleet push; null when the agent has no seat.
+    seat: "SeatLabel | None" = None
+
+
+class SeatLabel(BaseModel):
+    seat: str | None = None
+    role: str | None = None
+    mode: str | None = None
+    state: str | None = None
+    as_of: str | None = None
+    stale: bool = False
 
 
 class PersonOn(BaseModel):
@@ -873,6 +887,28 @@ class StatusChangeRequest(BaseModel):
     status: TaskStatus
     comment: str | None = Field(default=None, max_length=2_000)
     expected_version: int | None = None
+
+
+class StatusBatchItem(BaseModel):
+    task_id: int
+    status: TaskStatus
+    comment: str | None = Field(default=None, max_length=2_000)
+    expected_version: int | None = None
+
+
+class StatusBatchRequest(BaseModel):
+    items: list[StatusBatchItem] = Field(min_length=1)
+
+
+class StatusBatchResult(BaseModel):
+    task_id: int
+    # moved, or error (nothing changed on this task; `code` and `error` say why)
+    result: str
+    code: int = 200
+    error: str | None = None
+    from_status: TaskStatus | None = None
+    status: TaskStatus | None = None
+    version: int | None = None
 
 
 class RejectRequest(BaseModel):

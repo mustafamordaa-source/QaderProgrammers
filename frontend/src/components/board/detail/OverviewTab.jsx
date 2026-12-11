@@ -8,6 +8,7 @@ import TaskPicker from '../TaskPicker'
 import RequesterFields from '../RequesterFields'
 import { LockIcon } from '../BoardIcons'
 import { assignBlockReason, editBlockReason } from '../../../lib/moveReasons'
+import { seatLine } from '../../../lib/fleet'
 import CrossSideTake, { crossSideOpen } from '../CrossSideTake'
 import {
   AUDIENCES,
@@ -553,6 +554,7 @@ function ClaimPanel({ ctx }) {
         <p dir="auto" className="mt-1.5 text-sm">
           <span className="font-medium">{personName(task.claimer) ?? 'Someone'}</span>
           {task.claim_agent && <span className="text-ink-secondary"> with agent {task.claim_agent}</span>}
+          {task.seat && <span className="text-ink-secondary"> ({seatLine(task.seat)})</span>}
           <span className="text-ink-secondary"> until {formatDateTime(task.claim_expires_at)}</span>
         </p>
       ) : (

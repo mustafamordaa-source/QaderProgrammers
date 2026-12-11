@@ -30,6 +30,7 @@ import {
   taskKey,
 } from '../../lib/constants'
 import { formatDate, formatDateTime, initials, isOverdue } from '../../lib/format'
+import { seatLine } from '../../lib/fleet'
 import {
   AgentIcon,
   AudienceIcon,
@@ -156,6 +157,11 @@ function ClaimBadge({ task }) {
         {who}
         {task.claim_agent ? ` / ${task.claim_agent}` : ''}
       </span>
+      {task.seat && (
+        <span className="shrink-0 font-normal text-ink-secondary" title={`Fleet seat ${task.seat.seat}`}>
+          {seatLine(task.seat)}
+        </span>
+      )}
       <span className="shrink-0 font-normal text-ink-muted">until {formatDateTime(task.claim_expires_at)}</span>
     </span>
   )

@@ -32,8 +32,10 @@ code or link shows only to the person whose hold it belongs to.
 - `/claude/ingest` answers `notify_admin`: whether the relay should send the
   email to the admin's Telegram (no hold, an admin's hold, or not a login
   email). A team member's own code stays off it.
-- `/claude/ingest` (relay) and `/claude/status` (usage job) are signed with
-  `CLAUDE_RELAY_SECRET` (HMAC-SHA256 of the raw body) and answer 404 until it is set.
+- `/claude/ingest` (relay), `/claude/status` (usage job) and `/claude/fleet`
+  (the agent fleet push, see app/fleet.py) are signed with `CLAUDE_RELAY_SECRET`
+  (HMAC-SHA256 of the raw body) and answer 404 until it is set. Only admins
+  read the fleet (GET /claude/fleet).
 """
 
 from __future__ import annotations
@@ -48,10 +50,11 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
+from app import fleet
 from app.config import settings
 from app.deps import CurrentUser, DbSession, require_admin, require_human
 from app.models import (
@@ -895,3 +898,41 @@ async def push_status(
         updated.append(account.name)
     db.commit()
     return {"ok": True, "updated": updated}
+
+
+# --- the agent fleet (signed push, admin read) -----------------------------------
+
+
+@router.post("/fleet")
+async def push_fleet(
+    request: Request, db: DbSession, x_relay_signature: str | None = Header(default=None)
+) -> dict:
+    """The coding server's fleet push: the run mode and the registered seats,
+    signed like /claude/status. The newest push is the live view; a day of
+    pushes is kept."""
+    payload = _verify(await request.body(), x_relay_signature)
+    try:
+        row = fleet.store(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+    db.commit()
+    return {"ok": True, "id": row.id, "seats": len(row.seats), "unregistered": row.unregistered}
+
+
+@router.get("/fleet")
+def read_fleet(
+    db: DbSession,
+    admin: User = Depends(require_admin),
+    history_hours: int = Query(default=24, ge=0, le=24, description="0 leaves the history out"),
+) -> dict:
+    """Admins only: the run mode and every seat from the newest push, whether
+    it is stale, and one line per push over the last `history_hours`."""
+    if not _is_person(admin):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This action requires role: admin")
+    row = fleet.latest(db)
+    return {
+        "latest": fleet.snapshot_out(row),
+        "stale": fleet.is_stale(row),
+        "stale_minutes": settings.claude_fleet_stale_minutes,
+        "history": fleet.history(db, history_hours) if history_hours else [],
+    }

@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     review_tags: str = "cs-queue-*,cs-fallback"
     # Most tasks one POST /tasks/import call may carry.
     import_max_tasks: int = 200
+    # Most tasks one POST /tasks/status-batch call may move.
+    status_batch_max: int = 100
     # Comma-separated ID prefixes the text lint refuses (for example the
     # prefixes of a private tracker). Set on the server, never in this repo.
     lint_blocked_id_prefixes: str = ""
@@ -163,6 +165,10 @@ class Settings(BaseSettings):
     # A team member's sign-in through the hub is shown as lasting about this
     # long ("login ends about 2 Jan"); an estimate, Claude does not say.
     claude_member_login_days: int = 28
+    # The agent fleet view (POST /claude/fleet): pushes kept this long, and a
+    # snapshot older than this many minutes shows as stale.
+    claude_fleet_keep_hours: int = 24
+    claude_fleet_stale_minutes: int = 20
 
     @property
     def email_enabled(self) -> bool:
