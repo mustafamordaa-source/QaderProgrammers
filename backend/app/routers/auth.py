@@ -11,6 +11,7 @@ from app import ratelimit
 from app.config import settings
 from app.deps import (
     DEFAULT_TOKEN_SCOPES,
+    PERSON_SCOPES,
     SCOPES,
     Auth,
     AuthCtx,
@@ -85,6 +86,8 @@ def whoami(auth: AuthCtx) -> dict:
         "token_max_days": settings.api_token_max_days,
         # A bot that works tasks like a member (assigned, claims, hand-backs).
         "can_work": bool(auth.user.is_worker_bot),
+        # A bot that approves or sends back agent work (see app/review.py).
+        "can_review": bool(auth.user.is_review_bot),
     }
     if auth.token is not None:
         out["token"] = {
@@ -94,6 +97,8 @@ def whoami(auth: AuthCtx) -> dict:
             "expires_at": auth.token.expires_at.isoformat(),
             # Set when an admin issued this bot token for one agent.
             "agent_name": auth.token.agent_name,
+            # Review bot tokens: the task sides this token may review and tag.
+            "review_sides": auth.token.review_sides,
         }
     return out
 
@@ -135,7 +140,8 @@ def list_users(
 
 @router.get("/scopes")
 def list_scopes() -> dict[str, str]:
-    return SCOPES
+    """The scopes a person may put on a personal token."""
+    return {scope: SCOPES[scope] for scope in PERSON_SCOPES}
 
 
 @router.get("/tokens", response_model=list[ApiTokenOut])
@@ -173,7 +179,7 @@ def create_token(
             detail="agent_name: only bot tokens carry a fixed agent name (an admin issues them on the Users page)",
         )
     scopes = payload.scopes if payload.scopes is not None else list(DEFAULT_TOKEN_SCOPES)
-    unknown = sorted(set(scopes) - set(SCOPES))
+    unknown = sorted(set(scopes) - set(PERSON_SCOPES))
     if unknown or not scopes:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

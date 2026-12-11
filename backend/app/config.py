@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     # How often the background sweep runs, and "off" to stop it.
     claim_sweep_seconds: int = 600
     claim_sweeper: str = "on"
+    # Comma-separated tag patterns (fnmatch) a review bot may add or remove:
+    # the queue tags that route agent work. See app/review.py.
+    review_tags: str = "cs-queue-*,cs-fallback"
     # Most tasks one POST /tasks/import call may carry.
     import_max_tasks: int = 200
     # Comma-separated ID prefixes the text lint refuses (for example the

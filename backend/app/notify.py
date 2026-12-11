@@ -10,7 +10,9 @@ Nobody is told about their own action. Deactivated people and people who
 cannot see the task are never notified. A bot hears only when someone tags
 it (`@handle`) or asks it a question, never by email: its agent polls the
 notification list and replies in that thread. A bot that works tasks
-(`can_work`) also hears about its own work, still in the app only.
+(`can_work`) also hears about its own work, still in the app only. Bots do not
+hear from other bots, except the `approved` and `rejected` verdicts of a
+review bot (`can_review`) on a task the worker bot handed back.
 
 Feedback posts have their own rows (`notify_feedback`): the same rules, and
 nobody hears about the board while it is hidden from them.
@@ -51,6 +53,8 @@ WORKER_BOT_KINDS = BOT_KINDS | {
     NotifyKind.assigned, NotifyKind.answered, NotifyKind.rejected, NotifyKind.approved,
     NotifyKind.claim_idle, NotifyKind.claim_freed,
 }
+# What a review bot tells the worker bot whose task it approved or sent back.
+REVIEW_VERDICT_KINDS = {NotifyKind.approved, NotifyKind.rejected}
 # Sent by the hub about a person's own claims; not a setting.
 CLAIM_KINDS = {NotifyKind.claim_idle, NotifyKind.claim_freed}
 # About a feedback post, not a task.
@@ -153,7 +157,10 @@ def notify(
         if same and not (user.is_bot and auth.user.bound_agent):
             continue
         bot_kinds = WORKER_BOT_KINDS if user.is_worker_bot else BOT_KINDS
-        if user.is_bot and (kind not in bot_kinds or (auth.user.is_bot and not same)):
+        # Bots do not hear from other bots (no reply loops), except a review
+        # bot's verdict on a worker bot's task: that is the worker's next work.
+        verdict = auth.user.is_review_bot and kind in REVIEW_VERDICT_KINDS
+        if user.is_bot and (kind not in bot_kinds or (auth.user.is_bot and not same and not verdict)):
             continue
         if kind in LEAD_ONLY_KINDS and not user.is_lead:
             continue

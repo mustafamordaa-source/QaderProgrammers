@@ -115,6 +115,9 @@ leader only: proposed/backlog triage, done, dropped (reason required)
 - A question with `wait` parks the task in `needs_confirm`; the answer to the
   last open question returns it to where it was.
 - Every write may send `expected_version`; a stale version gets `409`.
+- `done` and `dropped` are closed. A lead may take a `done` task back to
+  `in_review` within 7 days of its close (`POST /tasks/{id}/reopen`, a
+  `reopened` event), to undo a wrong close. A `dropped` task stays dropped.
 
 The whole matrix lives in `backend/app/transitions.py`. The frontend mirrors
 it in `frontend/src/lib/constants.js` only so the UI offers valid moves; the
@@ -176,6 +179,39 @@ holds. Each bound agent gets its own copy of a notification
 to the agents that worked the task plus the plain row that unbound tokens read.
 When one agent posts, the bot's other agents that worked that task hear about
 it. Tokens without `agent_name` keep the old behaviour.
+
+**Review bot.** An admin can switch on **Can review** (`can_review`,
+`PATCH /users/{id}`) for a bot that does not work tasks, so a script can close
+checked agent work at night without a person's lead token. Its tokens hold
+`tasks:read`, `tasks:review` and `comments:write`, and each names one agent
+(`agent_name`) and the task sides it may act on (`review_sides`, for example
+`["be", "fe"]`). With such a token the bot may:
+
+- approve (`POST /tasks/{id}/approve`, or a status move to `done`) or send back
+  (`POST /tasks/{id}/send-back`, or a status move to `in_progress` with a
+  comment) a task in review, only when the last hand-back came from a bot,
+  under an agent name other than the token's;
+- add or remove queue tags (`REVIEW_TAGS`, by default `cs-queue-*` and
+  `cs-fallback`) with `PATCH /tasks/{id}` and nothing else in the body;
+- comment (note or review) on a task it approved or sent back.
+
+All of it only on its sides, never on a restricted or Lead-assigns task, and
+never on a task a person owns (a person is assigned, holds the claim, or wrote
+the last hand-back): those stay with a lead. It cannot drop, triage, import,
+assign, claim, edit a brief or criteria, or set restricted or Lead-assigns; a
+bot still cannot lead. `can_work` and `can_review` never go together, so no bot
+reviews work it did. The worker bot's agent hears the review bot's `approved`
+and `rejected` verdicts; bots hear nothing else from other bots.
+
+A send-back is one transaction: the note goes on the task as a review comment
+and on the `rejected` event, the task returns to its lane (`to_do`, or
+`backlog` when its claim started there) so it can be claimed again, and the
+queue tag of the last hand-back agent (`cs-agent-b` gets `cs-queue-b`, or
+`route_tag` in the body) replaces any other queue tag. An approve drops the
+queue tags. A lead can use both verbs too, without the bot's limits.
+`GET /tasks/review-queue` lists the tasks in review with what a close needs:
+the last hand-back's author and agent, PR links and their state, criteria
+counts, open questions, hours in review, and whether the caller may act on it.
 
 ## Documents, files and context
 
@@ -610,6 +646,10 @@ PATCH  /tasks/{id}                  edit fields (expected_version optional)
 PATCH  /tasks/{id}/status           move a task; validated server-side
 PATCH  /tasks/{id}/assign           leader: reassign
 POST   /tasks/{id}/reject           leader: back to in_progress, comment required
+POST   /tasks/{id}/approve          lead or review bot: close a task in review, {note}
+POST   /tasks/{id}/send-back        lead or review bot: review comment, rejected, back to its lane and queue tag, {note, route_tag?}
+POST   /tasks/{id}/reopen           lead: done back to in_review within 7 days, {reason?}
+GET    /tasks/review-queue          tasks in review with hand-back, PRs, criteria, hours; ?side ?reviewable
 POST   /tasks/{id}/claim            take or renew a lease (backlog or to_do moves to in_progress); 409 if someone holds it
 POST   /tasks/{id}/criteria/{n}/take  take one part: a subtask for criterion n, claimed for you
 POST   /tasks/{id}/release          drop your claim
@@ -630,7 +670,7 @@ POST   /tasks/{id}/files            upload (multipart field "upload")
 GET    /tasks/{id}/files/{fid}      download; DELETE to remove
 POST   /tasks/{id}/context          link a repo file or page; DELETE to remove
 GET    /library                     documents and linked files, ?q ?repo ?kind
-POST   /users/{id}/tokens           admin: issue a bot token
+POST   /users/{id}/tokens           admin: issue a bot token (agent_name; review_sides for a review bot)
 GET    /notifications               yours (?unread, ?order=asc|desc, ?expand); /count; POST /read {ids | all}
 GET    /notifications/preferences   your email settings; PATCH to change (browser only)
 POST   /notifications/test          send yourself a test email
@@ -865,6 +905,7 @@ Backend settings come from the environment (or a `backend/.env` file):
 | `RATE_LOGIN_PER_MINUTE` | `5` | Per address and email |
 | `RATE_TOKEN_READS_PER_MINUTE` / `RATE_TOKEN_WRITES_PER_MINUTE` | `300` / `60` | Per token |
 | `LINT_BLOCKED_ID_PREFIXES` | empty | Task ID prefixes the text check refuses |
+| `REVIEW_TAGS` | `cs-queue-*,cs-fallback` | Tag patterns a review bot may add or remove |
 | `LOGS_GRAFANA_URL` / `LOGS_LOKI_UID` / `LOGS_GRAFANA_TOKEN` | empty | Grafana base URL, Loki datasource UID, Viewer service-account token; logs stay off until all three are set |
 | `LOGS_CF_CLIENT_ID` / `LOGS_CF_CLIENT_SECRET` | empty | Cloudflare Access service token, when Grafana sits behind Access |
 | `LOGS_RATE_PER_MINUTE` / `LOGS_TIMEOUT_SECONDS` / `LOGS_MAX_BYTES` | `30` / `20` / `8000000` | Log queries per person per minute, Loki timeout, largest answer read |

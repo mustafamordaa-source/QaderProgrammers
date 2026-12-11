@@ -234,6 +234,8 @@ class EventType(str, enum.Enum):
     file_removed = "file_removed"
     context_added = "context_added"
     context_removed = "context_removed"
+    # A lead took a done task back to review (POST /tasks/{id}/reopen).
+    reopened = "reopened"
 
 
 # Store enums as their string values rather than the Python member names, so the
@@ -272,6 +274,10 @@ class User(Base):
     # A bot an admin lets work tasks like a member (assigned, claims, parts,
     # hand-backs). Only meaningful on bot accounts; false for people.
     can_work: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # A bot an admin lets review agent work: approve or send back a task in
+    # review whose last hand-back came from another bot agent, and set queue
+    # tags (see app/review.py). Never together with can_work.
+    can_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     # Notifications: email on or off, which kinds, and an optional address
     # other than the login email.
     email_notifications: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -332,8 +338,15 @@ class User(Base):
 
     @property
     def is_plain_bot(self) -> bool:
-        """A propose-only bot: proposes tasks and replies when tagged."""
+        """A bot that does not work tasks: proposes tasks and replies when
+        tagged. A review bot counts too: it never claims, takes parts or is
+        assigned."""
         return self.is_bot and not self.can_work
+
+    @property
+    def is_review_bot(self) -> bool:
+        """A bot that approves or sends back agent work within narrow limits."""
+        return self.is_bot and bool(self.can_review) and not self.can_work
 
     @property
     def work_role(self) -> Role:
@@ -591,6 +604,9 @@ class ApiToken(Base):
     # with it act as that agent whatever X-Agent says, and claims, `mine` and
     # notifications follow the user plus this name. None: the old behaviour.
     agent_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Review bot tokens only: the task sides this token may approve, send back
+    # and tag, for example ["be", "fe"]. Empty or None: none.
+    review_sides: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
 
     user: Mapped[User] = relationship(lazy="joined")
 
