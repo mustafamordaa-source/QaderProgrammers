@@ -576,6 +576,7 @@ export const EVENT_LABELS = {
   linked: 'linked a task',
   unlinked: 'removed a task link',
   seen_again: 'filed it again',
+  reopened: 'reopened it',
 }
 
 // Documents. Mirrors DocKind in backend/app/models.py.
