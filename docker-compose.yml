@@ -20,8 +20,9 @@ services:
     volumes:
       - taskflow_data:/data
     restart: unless-stopped
-    # The staging server is short on memory; keep the hub small.
-    mem_limit: 256m
+    # The staging server is short on memory; keep the hub small. 512m since the API ran at 244 of 256 MiB and
+    # restarted twice in a day with no deploy.
+    mem_limit: 512m
     networks: [qader]
 
   web:
