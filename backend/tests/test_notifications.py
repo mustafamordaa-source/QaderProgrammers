@@ -120,7 +120,7 @@ class TestPreferences:
         assert prefs["email_notifications"] is True
         assert "review" not in prefs["available_kinds"]  # leads only
         changed = client.patch("/notifications/preferences", headers=h, json={
-            "notify_kinds": ["assigned"], "notify_address": "Alice.Work@Example.com"}).json()
+            "notify_kinds": ["assigned"], "offered_kinds": prefs["available_kinds"], "notify_address": "Alice.Work@Example.com"}).json()
         assert changed["notify_kinds"] == ["assigned"]
         assert changed["notify_address"] == "alice.work@example.com"
 

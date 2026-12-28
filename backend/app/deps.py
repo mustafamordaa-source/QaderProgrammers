@@ -45,31 +45,32 @@ SCOPES: dict[str, str] = {
     "tasks:propose": "Propose tasks for a lead to triage (bots)",
     "feedback:read": "Read the feedback board",
     "feedback:write": "Post and comment on the feedback board",
-    "messages:write": "Send messages to people and reply to them",
+    "messages:read": "Read your messages, their replies and what the bell says about them",
+    "messages:write": "Send messages to people, reply and close them (needs messages:read too)",
     "tasks:review": "Approve or send back agent work in review, set queue tags (review bots)",
 }
 FEEDBACK_SCOPES: tuple[str, ...] = ("feedback:read", "feedback:write")
 # Never a default, for people or bots: whoever makes the token ticks it.
-MESSAGE_SCOPE = "messages:write"
+MESSAGE_SCOPES: tuple[str, ...] = ("messages:read", "messages:write")
 # Only a review bot's token carries it; people and other bots never do.
 REVIEW_SCOPE = "tasks:review"
 # What a person may put on a personal token.
 PERSON_SCOPES: tuple[str, ...] = tuple(s for s in SCOPES if s != REVIEW_SCOPE)
 DEFAULT_TOKEN_SCOPES: tuple[str, ...] = tuple(
-    s for s in PERSON_SCOPES if s not in ("tasks:propose", MESSAGE_SCOPE)
+    s for s in PERSON_SCOPES if s not in ("tasks:propose", *MESSAGE_SCOPES)
 )
 # What a bot token gets when the admin picks no scopes: read, propose, comment
 # on its own proposals.
 BOT_DEFAULT_SCOPES: tuple[str, ...] = ("tasks:read", "tasks:propose", "comments:write")
 # The most a bot token may hold. The feedback scopes are never a default: a
 # bot reads or posts feedback only when an admin ticks them on its token.
-BOT_SCOPES: tuple[str, ...] = BOT_DEFAULT_SCOPES + FEEDBACK_SCOPES + (MESSAGE_SCOPE,)
+BOT_SCOPES: tuple[str, ...] = BOT_DEFAULT_SCOPES + FEEDBACK_SCOPES + MESSAGE_SCOPES
 # The most a bot with `can_work` may hold: the member scopes plus proposing.
 # `tasks:create` only lets it file subtasks of work it holds; its top-level
 # tasks stay proposals (see create_task).
 WORKER_BOT_SCOPES: tuple[str, ...] = PERSON_SCOPES
 WORKER_BOT_DEFAULT_SCOPES: tuple[str, ...] = tuple(
-    s for s in PERSON_SCOPES if s not in (*FEEDBACK_SCOPES, MESSAGE_SCOPE)
+    s for s in PERSON_SCOPES if s not in (*FEEDBACK_SCOPES, *MESSAGE_SCOPES)
 )
 # A bot with `can_review`: read, review, and comment on what it reviewed.
 REVIEW_BOT_SCOPES: tuple[str, ...] = ("tasks:read", REVIEW_SCOPE, "comments:write")
@@ -171,10 +172,10 @@ def get_auth(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Writes with an API token need an X-Agent header naming the agent (not 'unknown').",
             )
-        # Reads need `tasks:read`, except the feedback board, which has its own
-        # read scope (checked by its routes).
-        on_feedback = request.url.path == "/feedback" or request.url.path.startswith("/feedback/")
-        if not write and not on_feedback and "tasks:read" not in (token.scopes or []):
+        # Reads need `tasks:read`, except the feedback board and messages, which
+        # have their own read scopes (checked by their routes).
+        own_scope = request.url.path.split("/")[1] in ("feedback", "messages")
+        if not write and not own_scope and "tasks:read" not in (token.scopes or []):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="This API token lacks the 'tasks:read' scope",

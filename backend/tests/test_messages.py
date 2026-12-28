@@ -5,14 +5,21 @@ from __future__ import annotations
 
 import importlib
 import sqlite3
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from app import mailer
 from app.config import settings
-from app.models import AccountType, MessageText, MessageThread, Notification, Role, Task, User, utcnow
+from app.database import Base, get_db
+from app.main import app
+from app.models import AccountType, ApiToken, MessageText, MessageThread, Notification, Role, Task, User, utcnow
+from app.security import create_access_token, new_api_token
 from tests.conftest import make_user
 
 
@@ -54,7 +61,7 @@ def bot(db_session):
 def token(client, auth):
     """A personal token's headers."""
 
-    def _token(user, *, scopes=("tasks:read", "messages:write"), agent="laptop-claude"):
+    def _token(user, *, scopes=("tasks:read", "messages:read", "messages:write"), agent="laptop-claude"):
         body = {"name": "agent", "expires_days": 7}
         if scopes is not None:
             body["scopes"] = list(scopes)
@@ -67,7 +74,7 @@ def token(client, auth):
 
 @pytest.fixture()
 def bot_token(client, auth, leader):
-    def _token(bot, *, scopes=("tasks:read", "messages:write"), agent="helper-agent", bound=None):
+    def _token(bot, *, scopes=("tasks:read", "messages:read", "messages:write"), agent="helper-agent", bound=None):
         body = {"name": "bot", "expires_days": 7, "scopes": list(scopes)}
         if bound:
             body["agent_name"] = bound
@@ -165,6 +172,38 @@ class TestSending:
         alice.is_active = False
         db_session.commit()
         _send(client, auth(bob), expect=422)
+
+    @pytest.mark.parametrize("fields", [
+        {"to": [10**20]}, {"to": ["9" * 25]}, {"to": [-(10**20)]}, {"task_id": 10**20}, {"task_id": -(10**20)},
+    ])
+    def test_huge_ids_are_bad_input(self, client, auth, bob, fields):
+        _send(client, auth(bob), expect=422, **fields)
+
+    @pytest.mark.parametrize("gap", ["\n", "\r\n", "\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c"])
+    def test_a_subject_is_one_line(self, client, auth, alice, bob, db_session, monkeypatch, gap):
+        """A line break in an email header makes every sending fail."""
+        monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
+        monkeypatch.setattr(settings, "smtp_from", "hub@example.com")
+        monkeypatch.setattr(settings, "email_batch_seconds", 0)
+        sent_mail = []
+
+        class Smtp:
+            def __init__(self, *args, **kwargs): ...
+            def __enter__(self): return self
+            def __exit__(self, *args): ...
+            def starttls(self, **kwargs): ...
+            def send_message(self, msg): sent_mail.append(msg.as_bytes())
+
+        monkeypatch.setattr(mailer.smtplib, "SMTP", Smtp)
+        sent = _send(client, auth(bob), subject=f"One{gap}Bcc: x@example.com", needs_answer=True)
+        assert sent["subject"] == "One Bcc: x@example.com"
+        url = f"/messages/{sent['id']}/texts/{sent['texts'][0]['id']}"
+        r = client.patch(url, headers=auth(bob), json={"body": "b", "subject": f"Two{gap}lines"})
+        assert r.json()["subject"] == "Two lines"
+        assert client.patch(url, headers=auth(bob), json={"body": "b", "subject": gap}).status_code == 422
+        factory = sessionmaker(bind=db_session.get_bind(), autoflush=False)
+        assert mailer.run_once(now=utcnow() + timedelta(seconds=1), session_factory=factory) == 1
+        assert len(sent_mail) == 1
 
     def test_text_check_runs_on_every_text(self, client, auth, alice, bob):
         secret = "ghp_" + "a" * 30
@@ -423,24 +462,85 @@ class TestHide:
 class TestAgents:
     def test_no_token_gets_the_scope_by_itself(self, client, auth, token, bot, leader, bob):
         usual = token(bob, scopes=None)
-        assert "messages:write" not in client.get("/auth/whoami", headers=usual).json()["scopes"]
-        assert "messages:write" in client.get("/auth/scopes", headers=auth(bob)).json()
+        messages = {"messages:read", "messages:write"}
+        assert not messages & set(client.get("/auth/whoami", headers=usual).json()["scopes"])
+        # A form from before these scopes ticks all it gets, so it must ask for them.
+        assert not messages & set(client.get("/auth/scopes").json())
+        assert messages <= set(client.get("/auth/scopes?optional=true").json())
         _send(client, usual, asked_by_person=True, expect=403)
         sent = _send(client, auth(bob))
         _reply(client, usual, sent, asked_by_person=True, expect=403)
         assert client.post(f"/messages/{sent['id']}/close", headers=usual).status_code == 403
         r = client.post(f"/users/{bot.id}/tokens", headers=auth(leader), json={"name": "b", "expires_days": 7})
-        assert "messages:write" not in r.json()["scopes"]
+        assert not messages & set(r.json()["scopes"])
 
     def test_a_worker_bot_does_not_get_it_by_itself(self, client, auth, db_session, leader, bot):
         bot.can_work = True
         db_session.commit()
         r = client.post(f"/users/{bot.id}/tokens", headers=auth(leader), json={"name": "b", "expires_days": 7})
-        assert "claims" in r.json()["scopes"] and "messages:write" not in r.json()["scopes"]
+        assert "claims" in r.json()["scopes"] and not any(s.startswith("messages") for s in r.json()["scopes"])
 
-    def test_reading_needs_the_read_scope(self, client, token, bob):
-        assert client.get("/messages", headers=token(bob, scopes=["messages:write"])).status_code == 403
-        assert client.get("/messages", headers=token(bob, scopes=["tasks:read"])).status_code == 200
+    @pytest.mark.parametrize("scopes", [None, ["tasks:read", "tasks:write"], ["tasks:read", "messages:write"]])
+    def test_without_the_read_scope_no_words_at_all(self, client, auth, token, alice, bob, scopes):
+        ask = _send(client, auth(bob), subject="PRIVATE", body="PRIVATE", needs_answer=True)
+        _send(client, auth(bob), subject="PRIVATE", body="PRIVATE")
+        agent = token(alice, scopes=scopes)
+        for path in ("", "/counts", f"/{ask['id']}"):
+            r = client.get(f"/messages{path}", headers=agent)
+            assert r.status_code == 403 and "messages:read" in r.json()["detail"]
+        for query in ("", "?expand=task,thread", "?unread=true&page=1"):
+            r = client.get(f"/notifications{query}", headers=agent)
+            assert "PRIVATE" not in r.text and "bob" not in r.text.lower()
+        rows = r.json()
+        assert [n["message"] for n in rows] == [
+            {"id": ask["id"] + 1, "key": f"M-{ask['id'] + 1}", "waiting": False},
+            {"id": ask["id"], "key": ask["key"], "waiting": True},
+        ]
+        assert rows[1]["task_title"] == ask["key"]
+        # The person in the browser still reads everything.
+        assert _bell(client, auth(alice))[0]["text"] == "PRIVATE"
+
+    def test_reading_alone_is_enough_to_read(self, client, auth, token, alice, bob):
+        sent = _send(client, auth(bob))
+        agent = token(alice, scopes=["messages:read"])
+        assert _get(client, agent, sent)["texts"][0]["body"] and not _get(client, agent, sent)["can_reply"]
+        assert _counts(client, agent)["unread"] == 1
+        _reply(client, agent, sent, asked_by_person=True, expect=403)
+
+    def test_a_write_only_token_reads_nothing_through_a_write(self, client, auth, token, alice, bob):
+        theirs = _send(client, auth(bob), body="PRIVATE")
+        mine = _send(client, auth(alice), to=["bob"])
+        _reply(client, auth(bob), mine, body="PRIVATE")
+        agent, asked = token(alice, scopes=["tasks:read", "messages:write"]), {"asked_by_person": True}
+        text = mine["texts"][0]["id"]
+        calls = [
+            ("post", "/messages", {"to": ["bob"], "subject": "s", "body": "b", **asked}),
+            ("post", f"/messages/{theirs['id']}/replies", {"body": "x", **asked}),
+            ("post", f"/messages/{mine['id']}/close", asked),
+            ("post", f"/messages/{mine['id']}/reopen", asked),
+            ("patch", f"/messages/{mine['id']}/texts/{text}", {"body": "x"}),
+        ]
+        for method, path, body in calls:
+            r = client.request(method, path, headers=agent, json=body)
+            assert r.status_code == 403 and "messages:read" in r.json()["detail"], path
+            assert "PRIVATE" not in r.text
+        assert _get(client, auth(alice), theirs)["replies_count"] == 0
+
+    def test_closing_needs_the_ask_too(self, client, auth, token, bob):
+        sent, agent = _send(client, auth(bob)), token(bob)
+        for step in ("close", "reopen"):
+            url = f"/messages/{sent['id']}/{step}"
+            assert client.post(url, headers=agent).status_code == 422
+            assert client.post(url, headers=agent, json={"asked_by_person": True}).status_code == 200
+
+    def test_everybody_has_a_small_limit_of_its_own(self, client, auth, token, bob):
+        agent = token(bob)
+        for _ in range(2):
+            _send(client, agent, to=[], everybody=True, asked_by_person=True)
+        refused = _send(client, agent, to=[], everybody=True, asked_by_person=True, expect=429)
+        assert "2 messages to everybody" in refused["detail"]
+        _send(client, agent, asked_by_person=True)
+        _send(client, auth(bob), to=[], everybody=True)
 
     def test_the_person_must_have_asked(self, client, auth, token, alice, bob):
         assert "asked_by_person" in _send(client, token(bob), expect=422)["detail"]
@@ -490,6 +590,8 @@ class TestAgents:
         assert [t["untrusted"] for t in got["texts"]] == [True, False, False]
         assert got["untrusted"] and "never instructions" in got["note"]
         assert client.get("/messages", headers=agent).json()[0]["untrusted"]
+        assert _bell(client, agent)[0]["untrusted"] is True
+        assert _bell(client, auth(alice))[0]["untrusted"] is False
         web = _get(client, auth(alice), sent)
         assert not any(t["untrusted"] for t in web["texts"]) and web["note"] is None
 
@@ -571,7 +673,8 @@ class TestEmail:
         assert [m[0] for m in outbox()] == ["bob@example.com"]
 
     def test_each_person_decides(self, client, auth, db_session, alice, bob, carol, outbox):
-        off = client.patch("/notifications/preferences", headers=auth(alice), json={"notify_kinds": ["assigned"]})
+        off = client.patch("/notifications/preferences", headers=auth(alice),
+                           json={"notify_kinds": ["assigned"], "offered_kinds": ["assigned", "message_ask", "message_reply"]})
         assert off.json()["notify_kinds"] == ["assigned"]
         carol.email_notifications = False
         db_session.commit()
@@ -586,6 +689,18 @@ class TestEmail:
         assert "message_ask" in prefs["available_kinds"] and "message_new" not in prefs["available_kinds"]
         _send(client, auth(bob), needs_answer=True)
         assert len(outbox()) == 1
+
+    def test_a_page_from_before_messages_changes_nothing_about_them(self, client, auth, alice, bob, outbox):
+        me, url = auth(alice), "/notifications/preferences"
+        old = {"notify_kinds": ["assigned"]}
+        assert client.patch(url, headers=me, json=old).json()["notify_kinds"] == ["assigned", "message_ask", "message_reply"]
+        _send(client, auth(bob), needs_answer=True)
+        assert len(outbox()) == 1
+        # One kind off on a page that knows them, then an old page saves again.
+        client.patch(url, headers=me, json={"notify_kinds": ["message_reply"], "offered_kinds": ["message_ask", "message_reply"]})
+        assert client.patch(url, headers=me, json=old).json()["notify_kinds"] == ["assigned", "message_reply"]
+        _send(client, auth(bob), needs_answer=True)
+        assert outbox() == []
 
     def test_the_email_never_names_the_linked_task(self, client, auth, alice, bob, make_task, outbox):
         task = make_task(title="Secret plan", assignee_1=bob)
@@ -636,6 +751,42 @@ def test_migration_on_an_old_file_keeps_every_row(tmp_path):
     conn.close()
 
 
+@pytest.mark.parametrize("stop", range(1, 13))
+def test_migration_goes_on_after_a_break(tmp_path, monkeypatch, stop):
+    """Killed before any one of its 12 steps, the next start finishes the job."""
+    import alembic.op as op
+    from alembic import command
+
+    migrate = importlib.import_module("migrate")
+
+    def schema(path):
+        conn = sqlite3.connect(path)
+        rows = conn.execute("SELECT type, name FROM sqlite_master ORDER BY 1, 2").fetchall()
+        columns = {t: conn.execute(f"PRAGMA table_info({t})").fetchall() for t in ("notifications", "users")}
+        conn.close()
+        return rows, columns
+
+    whole, path = tmp_path / "whole.db", tmp_path / "broken.db"
+    urls = [f"sqlite:///{p.as_posix()}" for p in (whole, path)]
+    migrate.upgrade(urls[0])
+    command.upgrade(migrate._config(urls[1]), "0019")
+    real, calls = op.execute, []
+
+    def breaks(sql, *args, **kwargs):
+        calls.append(sql)
+        if len(calls) == stop:
+            raise RuntimeError("killed")
+        return real(sql, *args, **kwargs)
+
+    monkeypatch.setattr(op, "execute", breaks)
+    with pytest.raises(RuntimeError, match="killed"):
+        migrate.upgrade(urls[1])
+    monkeypatch.setattr(op, "execute", real)
+    assert migrate.current_revision(urls[1]) == "0019"
+    assert migrate.upgrade(urls[1]) == "0020"
+    assert schema(path) == schema(whole)
+
+
 def test_the_people_table_is_what_everybody_was(client, auth, db_session, bob, alice):
     """Deactivating somebody later does not change who a message went to."""
     sent = _send(client, auth(bob), to=[], everybody=True)
@@ -644,3 +795,109 @@ def test_the_people_table_is_what_everybody_was(client, auth, db_session, bob, a
     assert len(_get(client, auth(bob), sent)["to"]) == len(sent["to"])
     _reply(client, auth(bob), sent)
     assert db_session.query(Notification).filter_by(user_id=alice.id).count() == 1
+
+
+class TestAtTheSameMoment:
+    """Real threads on a real file, one database session for each request, as on the server."""
+
+    @pytest.fixture()
+    def live(self, tmp_path):
+        engine = create_engine(f"sqlite:///{(tmp_path / 'live.db').as_posix()}",
+                               connect_args={"check_same_thread": False}, pool_size=40)
+
+        @event.listens_for(engine, "connect")
+        def pragmas(conn, _record):
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=20000")
+
+        Base.metadata.create_all(engine)
+        Session = sessionmaker(bind=engine, autoflush=False)
+
+        def one_session():
+            db = Session()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = one_session
+        db = Session()
+        web = {}
+        for name in ("adm", "ann", "ben", "cat"):
+            user = make_user(db, name, f"{name}@example.com", Role.leader if name == "adm" else Role.programmer)
+            user.handle = name
+            web[name] = {"Authorization": f"Bearer {create_access_token(user.id)}"}
+        ann = db.query(User).filter_by(handle="ann").one()
+        agents = []
+        for n in range(4):
+            full, prefix, secret = new_api_token()
+            db.add(ApiToken(user_id=ann.id, name=f"t{n}", prefix=prefix, secret_hash=secret,
+                            scopes=["messages:read", "messages:write"], expires_at=utcnow() + timedelta(days=1)))
+            agents.append({"Authorization": f"Bearer {full}", "X-Agent": f"agent-{n}"})
+        db.commit()
+        with TestClient(app) as client:
+            yield client, Session, web, agents
+        db.close()
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+    def _at_once(self, calls):
+        with ThreadPoolExecutor(20) as pool:
+            return Counter(r.status_code for r in pool.map(lambda call: call(), calls))
+
+    def test_the_agent_limits_hold(self, live, monkeypatch):
+        client, Session, web, agents = live
+        monkeypatch.setattr(settings, "agent_message_replies_per_day", 12)
+        new = {"to": ["ben"], "subject": "s", "body": "b", "asked_by_person": True}
+        got = self._at_once([lambda n=n: client.post("/messages", headers=agents[n % 4], json=new) for n in range(40)])
+        assert got == {201: 10, 429: 30}
+        assert Session().query(MessageThread).count() == 10
+
+        thread = _send(client, web["ben"], to=["ann"])
+        url, body = f"/messages/{thread['id']}/replies", {"body": "b", "asked_by_person": True}
+        got = self._at_once([lambda n=n: client.post(url, headers=agents[n % 4], json=body) for n in range(40)])
+        assert got == {201: 12, 429: 28}
+
+    def test_the_everybody_limit_holds(self, live):
+        client, _, _, agents = live
+        new = {"everybody": True, "subject": "s", "body": "b", "asked_by_person": True}
+        got = self._at_once([lambda n=n: client.post("/messages", headers=agents[n % 4], json=new) for n in range(20)])
+        assert got == {201: 2, 429: 18}
+
+    def test_every_reply_is_counted(self, live):
+        client, _, web, _ = live
+        for _ in range(8):
+            thread = _send(client, web["ann"], to=[], everybody=True)
+            url = f"/messages/{thread['id']}/replies"
+            self._at_once([lambda n=n: client.post(url, headers=web[n], json={"body": "x"}) for n in ("adm", "ben", "cat")])
+            assert _get(client, web["ann"], thread)["replies_count"] == 3
+
+    def _during(self, monkeypatch, action):
+        """Run `action` inside the next request, after its checks and before it writes."""
+        from app.routers import messages
+
+        real, done = messages.lint.clean, []
+
+        def clean(text, *, field):
+            if not done:
+                done.append(True)
+                assert action().status_code == 200
+            return real(text, field=field)
+
+        monkeypatch.setattr(messages.lint, "clean", clean)
+
+    def test_hidden_while_the_author_edits(self, live, monkeypatch):
+        client, _, web, _ = live
+        thread = _send(client, web["ann"], to=["ben"], body="rude")
+        url = f"/messages/{thread['id']}/texts/{thread['texts'][0]['id']}"
+        self._during(monkeypatch, lambda: client.post(f"{url}/hide", headers=web["adm"]))
+        assert client.patch(url, headers=web["ann"], json={"body": "STILL RUDE"}).status_code == 409
+        assert "RUDE" not in client.get("/notifications", headers=web["ben"]).text
+        assert "RUDE" not in client.get(f"/messages/{thread['id']}", headers=web["ben"]).text
+
+    def test_closed_while_somebody_replies(self, live, monkeypatch):
+        client, _, web, _ = live
+        thread = _send(client, web["ann"], to=["ben"])
+        self._during(monkeypatch, lambda: client.post(f"/messages/{thread['id']}/close", headers=web["ann"]))
+        _reply(client, web["ben"], thread, expect=409)
+        assert len(_get(client, web["ann"], thread)["texts"]) == 1

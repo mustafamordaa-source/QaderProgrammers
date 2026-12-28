@@ -11,7 +11,7 @@ from sqlalchemy import and_, func, select, update
 
 from app import mailer, ratelimit
 from app.config import settings
-from app.deps import AuthCtx, CurrentUser, DbSession, require_admin, require_human
+from app.deps import Auth, AuthCtx, CurrentUser, DbSession, require_admin, require_human
 from app.models import DEFAULT_EMAIL_KINDS, ActorKind, Notification, NotifyKind, User, utcnow
 from app.notify import CLAIM_KINDS, FEEDBACK_KINDS, LEAD_ONLY_KINDS, MESSAGE_EMAIL_KINDS, MESSAGE_KINDS
 from app.paging import Page, count_rows
@@ -32,7 +32,10 @@ class NotificationOut(BaseModel):
     feedback: dict | None = None
     message_id: int | None = None
     # {id, key, title, needs_answer, waiting, closed}; `waiting`: for your answer.
+    # A token without `messages:read` gets id, key and waiting, and no words.
     message: dict | None = None
+    # Message rows only: true when an agent reads words by somebody else.
+    untrusted: bool | None = None
     comment_id: int | None = None
     # For a question: still waiting for an answer?
     question_open: bool | None = None
@@ -69,6 +72,9 @@ class Preferences(BaseModel):
 class PreferencesUpdate(BaseModel):
     email_notifications: bool | None = None
     notify_kinds: list[NotifyKind] | None = None
+    # The kinds the form showed. A page loaded before messages existed does not
+    # send it; its list then says nothing about the message kinds.
+    offered_kinds: list[NotifyKind] | None = None
     # Empty string clears it (emails then go to the login email).
     notify_address: EmailStr | str | None = None
 
@@ -98,6 +104,23 @@ def _message(n: Notification) -> dict | None:
         "id": thread.id, "key": key_of(thread.id), "title": shown_subject(thread), "needs_answer": thread.needs_answer,
         "waiting": is_waiting(thread, person_in(thread, n.user)), "closed": thread.closed_at is not None,
     }
+
+
+def _without_words(row: NotificationOut) -> None:
+    """What a token without `messages:read` learns: which message, and that it waits."""
+    row.message = {k: row.message[k] for k in ("id", "key", "waiting")}
+    row.task_title = row.message["key"]
+    row.task_status = "message"
+    row.text = row.actor = row.agent_name = None
+    row.actor_kind = ActorKind.system
+
+
+def _message_untrusted(n: Notification, auth: Auth) -> bool:
+    from app.routers.messages import words_untrusted
+
+    # The title is the sender's, the text is by whoever caused the row.
+    return (words_untrusted(auth, n.message.author_id, n.message.actor_kind, n.message.agent_name)
+            or words_untrusted(auth, n.actor_id, n.actor_kind, n.agent_name))
 
 
 def _title_and_status(n: Notification, message: dict | None) -> tuple[str, str]:
@@ -138,7 +161,7 @@ def _out(n: Notification) -> NotificationOut:
 
 @router.get("", response_model=list[NotificationOut])
 def list_notifications(
-    user: CurrentUser,
+    auth: AuthCtx,
     db: DbSession,
     response: Response,
     paging: Page,
@@ -150,6 +173,7 @@ def list_notifications(
     order: str = Query(default="desc", pattern=r"^(asc|desc)$",
                        description="desc (default): newest first; asc: oldest first, so page 1 holds the oldest"),
 ) -> list[NotificationOut]:
+    user = auth.user
     wanted = {x.strip() for x in (expand or "").split(",") if x.strip()}
     stmt = select(Notification).where(_own(user))
     if wanted:
@@ -193,6 +217,10 @@ def list_notifications(
             out.append(row)
             continue
         if n.message_thread_id is not None:
+            if not auth.has("messages:read"):
+                _without_words(row)
+            else:
+                row.untrusted = _message_untrusted(n, auth)
             if wanted:
                 row.actions = [{"label": "Mark read", "command": f"qhub notifications read {n.id}"}]
             out.append(row)
@@ -319,11 +347,16 @@ def _available(user: User, db) -> list[NotifyKind]:
     ]
 
 
-def _prefs(user: User, db) -> Preferences:
-    available = _available(user, db)
+def _saved_kinds(user: User) -> set[str]:
     saved = {*(user.notify_kinds or DEFAULT_EMAIL_KINDS)}
     if not user.message_email_chosen:
         saved |= {k.value for k in MESSAGE_EMAIL_KINDS}
+    return saved
+
+
+def _prefs(user: User, db) -> Preferences:
+    available = _available(user, db)
+    saved = _saved_kinds(user)
     return Preferences(
         email_notifications=user.email_notifications,
         notify_kinds=[k for k in (NotifyKind(v) for v in sorted(saved))
@@ -358,8 +391,13 @@ def set_preferences(
             # The form did not offer the feedback kinds (the board is hidden
             # from this person), so saving it must not switch them off.
             kinds |= {k.value for k in FEEDBACK_KINDS}
+        knows = kinds | {k.value for k in payload.offered_kinds or []}
+        if any(k.value in knows for k in MESSAGE_EMAIL_KINDS):
+            user.message_email_chosen = True
+        elif user.message_email_chosen:
+            # Keep what they chose. (Before a choice, the message kinds are on anyway.)
+            kinds |= {k.value for k in MESSAGE_EMAIL_KINDS} & _saved_kinds(user)
         user.notify_kinds = sorted(kinds)
-        user.message_email_chosen = True
     if payload.notify_address is not None:
         address = str(payload.notify_address).strip().lower()
         if address and "@" not in address:

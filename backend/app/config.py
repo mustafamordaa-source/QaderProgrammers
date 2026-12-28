@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     # and the replies they may write in message threads. 0 turns it off.
     agent_messages_per_day: int = 10
     agent_message_replies_per_day: int = 40
+    # Of those new messages, how many may go to everybody.
+    agent_everybody_per_day: int = 2
     # How long the author of a message text may still edit it.
     message_edit_minutes: int = 15
     # Claims follow activity: each thing the holder does restarts the clock.
