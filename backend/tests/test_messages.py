@@ -499,7 +499,8 @@ class TestAgents:
         assert [n["message_id"] for n in _bell(client, me)] == [sent["id"]]
         assert client.post(f"/messages/{sent['id']}/read", headers=me).status_code == 200
         _reply(client, me, sent)
-        assert _get(client, auth(bob), sent)["texts"][1]["agent_name"] == "helper-agent"
+        now = _get(client, auth(bob), sent)
+        assert now["texts"][1]["agent_name"] == "helper-agent" and now["read_count"] == 1
 
     def test_bots_do_not_message_bots_or_hear_side_talk(self, client, auth, db_session, bot, bot_token, alice, bob):
         other = _bot(db_session, "scanner")

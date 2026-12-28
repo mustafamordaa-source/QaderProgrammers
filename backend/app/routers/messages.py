@@ -633,8 +633,8 @@ def reply(
     if not person.is_sender and person.answered_at is None:
         person.answered_at = now
         person.answered_agent = auth.agent
-    if auth.kind is ActorKind.human:
-        # Whoever writes in the thread has it open.
+    if auth.kind is ActorKind.human or user.is_bot:
+        # Whoever writes in the thread has it open. Not so a person whose agent wrote.
         person.last_read_text_id = text.id
         if not person.is_sender and person.read_at is None:
             person.read_at = now
