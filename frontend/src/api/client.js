@@ -199,7 +199,8 @@ export const api = {
   directory: () => request('/auth/users'),
 
   // Personal API tokens for agents.
-  scopes: () => request('/auth/scopes'),
+  // With the scopes a form offers but never ticks by itself (MESSAGE_SCOPES).
+  scopes: () => request('/auth/scopes', { params: { optional: 'true' } }),
   tokens: () => request('/auth/tokens'),
   createToken: (payload) => request('/auth/tokens', { method: 'POST', body: payload }),
   revokeToken: (id) => request(`/auth/tokens/${id}`, { method: 'DELETE' }),

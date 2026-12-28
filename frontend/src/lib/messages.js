@@ -6,8 +6,8 @@ export const MESSAGE_FILTERS = [
   { value: 'sent', label: 'Sent by me' },
 ]
 
-// Never ticked for you on a new token. Mirrors MESSAGE_SCOPE in backend/app/deps.py.
-export const MESSAGE_SCOPE = 'messages:write'
+// Never ticked for you on a new token. Mirrors MESSAGE_SCOPES in backend/app/deps.py.
+export const MESSAGE_SCOPES = ['messages:read', 'messages:write']
 
 export const MESSAGE_SUBJECT_MAX = 200
 export const MESSAGE_BODY_MAX = 20_000

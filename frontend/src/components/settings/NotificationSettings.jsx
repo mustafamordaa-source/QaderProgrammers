@@ -69,6 +69,7 @@ export default function NotificationSettings() {
         email_notifications: form.email,
         // Keep kinds this person cannot pick (lead-only) out of the request.
         notify_kinds: form.kinds.filter((k) => prefs.available_kinds.includes(k)),
+        offered_kinds: prefs.available_kinds,
         notify_address: form.address.trim(),
       })
       setPrefs(result)

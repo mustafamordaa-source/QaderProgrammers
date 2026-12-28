@@ -276,11 +276,12 @@ export const BOT_SCOPES = {
   'comments:write': 'Comment on its own proposals',
 }
 
-// Scopes a bot gets only when an admin ticks them. Mirrors FEEDBACK_SCOPES and MESSAGE_SCOPE in backend/app/deps.py.
+// Scopes a bot gets only when an admin ticks them. Mirrors FEEDBACK_SCOPES and MESSAGE_SCOPES in backend/app/deps.py.
 export const BOT_OPTIONAL_SCOPES = {
   'feedback:read': 'Read the feedback board',
   'feedback:write': 'Post and comment on the feedback board',
-  'messages:write': 'Send messages to people and reply to them',
+  'messages:read': 'Read messages sent to it by name. Without it: only that one waits',
+  'messages:write': 'Send messages, reply and close them (needs messages:read too)',
 }
 
 // The extra scopes a bot that works tasks may hold. Mirrors WORKER_BOT_SCOPES.
