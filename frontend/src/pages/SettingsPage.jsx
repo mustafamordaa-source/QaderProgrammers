@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import { TOKEN_MAX_DAYS } from '../lib/constants'
 import { FEEDBACK_SCOPES, useFeedbackVisible } from '../lib/feedback'
 import { formatDateTime } from '../lib/format'
+import { MESSAGE_SCOPE } from '../lib/messages'
 import { NewTokenPanel, TOKEN_STATE_STYLES, tokenState } from '../components/TokenParts'
 import NotificationSettings from '../components/settings/NotificationSettings'
 import EmailSenderStatus from '../components/settings/EmailSenderStatus'
@@ -39,7 +40,8 @@ export default function SettingsPage() {
       const [tokenList, scopeMap] = await Promise.all([api.tokens(), api.scopes()])
       setTokens(tokenList)
       setAllScopes(scopeMap)
-      setPicked((current) => (current.length ? current : Object.keys(scopeMap)))
+      // Writing messages is offered, never ticked for you.
+      setPicked((current) => (current.length ? current : Object.keys(scopeMap).filter((s) => s !== MESSAGE_SCOPE)))
       setError(null)
     } catch (err) {
       setError(err.message)

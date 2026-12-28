@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../../api/client'
 import { useNotifications } from './NotificationsContext'
-import NotificationItem from './NotificationItem'
+import NotificationItem, { notificationPath } from './NotificationItem'
 
 const DROPDOWN_LIMIT = 20
 
@@ -70,7 +70,7 @@ export default function NotificationBell() {
       setUnread((count) => Math.max(0, count - 1))
       api.markNotificationsRead([n.id]).catch(() => {}).finally(refresh)
     }
-    navigate(n.feedback_id ? `/team-feedback?f=${n.feedback_id}` : `/board?task=${n.task_id}`)
+    navigate(notificationPath(n))
   }
 
   async function markAll() {
@@ -107,7 +107,7 @@ export default function NotificationBell() {
       </button>
 
       {open && (
-        <div className="absolute end-0 top-full z-30 mt-2 w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-hairline bg-surface shadow-xl">
+        <div className="fixed inset-x-4 top-14 z-30 sm:absolute sm:inset-x-auto sm:end-0 sm:top-full sm:mt-2 sm:w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-hairline bg-surface shadow-xl">
           <div className="flex items-center justify-between border-b border-hairline px-3 py-2">
             <span className="text-sm font-semibold">Notifications</span>
             <button
