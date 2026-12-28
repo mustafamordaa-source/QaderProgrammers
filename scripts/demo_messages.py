@@ -20,8 +20,12 @@ from datetime import timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORK = Path(tempfile.gettempdir()) / "taskflow-messages-demo"
 PASSWORD = "demo-messages"
+
+
+def work_dir(port: int) -> Path:
+    """One folder for each port, so two demos never touch each other."""
+    return Path(tempfile.gettempdir()) / f"taskflow-messages-demo-{port}"
 
 # name, handle, roles
 PEOPLE = [
@@ -64,20 +68,20 @@ LONG = """Notes from the call about the exam import, so nobody has to ask twice.
 > If something looks wrong, stop the import. It can start again from the last step."""
 
 
-def prepare(port: int) -> None:
+def prepare(port: int, work: Path) -> None:
     """Settings for the demo, before anything of the app is imported."""
     with socket.socket() as probe:
         if probe.connect_ex(("127.0.0.1", port)) == 0:
             sys.exit(f"Port {port} is in use. Is the demo running already? Pick another with -Port.")
-    for old in WORK.glob("hub.db*"):
+    for old in work.glob("hub.db*"):
         old.unlink()
-    WORK.mkdir(exist_ok=True)
-    os.chdir(WORK)  # settings read .env from here, and there is none
+    work.mkdir(exist_ok=True)
+    os.chdir(work)  # settings read .env from here, and there is none
     os.environ.update({
         "APP_ENV": "development",
         "SECRET_KEY": "only-for-the-local-demo-of-the-messages-page",
-        "DATABASE_URL": f"sqlite:///{(WORK / 'hub.db').as_posix()}",
-        "FILES_DIR": str(WORK / "files"),
+        "DATABASE_URL": f"sqlite:///{(work / 'hub.db').as_posix()}",
+        "FILES_DIR": str(work / "files"),
         "HUB_BASE_URL": f"http://127.0.0.1:{port}",
         "SMTP_HOST": "demo.invalid", "SMTP_FROM": "hub@demo.invalid", "SMTP_USER": "", "SMTP_PASSWORD": "",
         "EMAIL_SENDER": "auto", "EMAIL_BATCH_SECONDS": "5", "EMAIL_POLL_SECONDS": "5",
@@ -124,7 +128,8 @@ def seed() -> None:
         return r.json()
 
     def token(path: str, who: str, agent: str) -> dict:
-        made = post(path, web[who], {"name": agent, "expires_days": 7, "scopes": ["tasks:read", "messages:write"]})
+        scopes = ["tasks:read", "messages:read", "messages:write"]
+        made = post(path, web[who], {"name": agent, "expires_days": 7, "scopes": scopes})
         return {"Authorization": f"Bearer {made['token']}", "X-Agent": agent}
 
     agent = token("/auth/tokens", "nora", "laptop-claude")
@@ -275,12 +280,13 @@ def serve(port: int, web: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=8790)
-    parser.add_argument("--web", type=Path, default=WORK / "web", help="the built web app")
+    parser.add_argument("--web", type=Path, default=None, help="the built web app")
     args = parser.parse_args()
-    web = args.web.resolve()
+    work = work_dir(args.port)
+    web = (args.web or work / "web").resolve()
     if not (web / "index.html").is_file():
         sys.exit(f"No built web app in {web}. Start scripts/demo-messages.ps1 instead.")
-    prepare(args.port)
+    prepare(args.port, work)
 
     from app import mailer
     from app.database import engine
@@ -298,7 +304,7 @@ def main() -> None:
     finally:
         engine.dispose()
         os.chdir(ROOT)
-        shutil.rmtree(WORK, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
         print("Demo stopped, its data is deleted.")
 
 

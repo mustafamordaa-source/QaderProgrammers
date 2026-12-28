@@ -8,7 +8,7 @@ param([int]$Port = 8790)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$work = Join-Path ([IO.Path]::GetTempPath()) 'taskflow-messages-demo'
+$work = Join-Path ([IO.Path]::GetTempPath()) "taskflow-messages-demo-$Port"
 
 # Look first: a second start must not delete the folder of a running demo.
 $busy = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
