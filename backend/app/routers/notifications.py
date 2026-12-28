@@ -13,7 +13,7 @@ from app import mailer, ratelimit
 from app.config import settings
 from app.deps import AuthCtx, CurrentUser, DbSession, require_admin, require_human
 from app.models import DEFAULT_EMAIL_KINDS, ActorKind, Notification, NotifyKind, User, utcnow
-from app.notify import CLAIM_KINDS, FEEDBACK_KINDS, LEAD_ONLY_KINDS
+from app.notify import CLAIM_KINDS, FEEDBACK_KINDS, LEAD_ONLY_KINDS, MESSAGE_EMAIL_KINDS, MESSAGE_KINDS
 from app.paging import Page, count_rows
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -21,14 +21,18 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 class NotificationOut(BaseModel):
     id: int
-    # A row is about a task or about a feedback post. For a post, `task_id`
-    # is null, `feedback_id` is set, and `task_title` / `task_status` carry
-    # the post's title and status so older clients still show a line.
+    # A row is about a task, a feedback post or a message. For a post or a
+    # message `task_id` is null, `feedback_id` or `message_id` is set, and
+    # `task_title` / `task_status` carry its title and status so older clients
+    # still show a line.
     task_id: int | None = None
     task_title: str
     task_status: str
     feedback_id: int | None = None
     feedback: dict | None = None
+    message_id: int | None = None
+    # {id, key, title, needs_answer, waiting, closed}; `waiting`: for your answer.
+    message: dict | None = None
     comment_id: int | None = None
     # For a question: still waiting for an answer?
     question_open: bool | None = None
@@ -84,16 +88,40 @@ def _question_open(n: Notification) -> bool | None:
     return comment is not None and comment.resolved_at is None
 
 
+def _message(n: Notification) -> dict | None:
+    if n.message_thread_id is None:
+        return None
+    from app.routers.messages import is_waiting, key_of, person_in, shown_subject
+
+    thread = n.message
+    return {
+        "id": thread.id, "key": key_of(thread.id), "title": shown_subject(thread), "needs_answer": thread.needs_answer,
+        "waiting": is_waiting(thread, person_in(thread, n.user)), "closed": thread.closed_at is not None,
+    }
+
+
+def _title_and_status(n: Notification, message: dict | None) -> tuple[str, str]:
+    if message is not None:
+        return message["title"], "closed" if message["closed"] else "open"
+    if n.feedback_id is not None:
+        return n.feedback.title, n.feedback.status.value
+    return n.task.title, n.task.status.value
+
+
 def _out(n: Notification) -> NotificationOut:
     post = n.feedback if n.feedback_id is not None else None
+    message = _message(n)
+    title, state = _title_and_status(n, message)
     return NotificationOut(
         id=n.id,
         task_id=n.task_id,
-        task_title=post.title if post is not None else n.task.title,
-        task_status=post.status.value if post is not None else n.task.status.value,
+        task_title=title,
+        task_status=state,
         feedback_id=n.feedback_id,
         feedback=({"id": post.id, "key": f"F-{post.id}", "title": post.title, "status": post.status.value,
                    "type": post.type.value} if post is not None else None),
+        message_id=n.message_thread_id,
+        message=message,
         comment_id=n.comment_id,
         question_open=_question_open(n),
         kind=n.kind,
@@ -162,6 +190,11 @@ def list_notifications(
                     {"label": "Reply", "command": f"qhub feedback comment {key} --body-file reply.md"},
                     {"label": "Mark read", "command": f"qhub notifications read {n.id}"},
                 ]
+            out.append(row)
+            continue
+        if n.message_thread_id is not None:
+            if wanted:
+                row.actions = [{"label": "Mark read", "command": f"qhub notifications read {n.id}"}]
             out.append(row)
             continue
         if not _can_see(n.task, user):
@@ -282,14 +315,18 @@ def _available(user: User, db) -> list[NotifyKind]:
     return [
         k for k in NotifyKind
         if (user.is_lead or k not in LEAD_ONLY_KINDS) and k not in CLAIM_KINDS and (feedback or k not in FEEDBACK_KINDS)
+        and k not in MESSAGE_KINDS - MESSAGE_EMAIL_KINDS
     ]
 
 
 def _prefs(user: User, db) -> Preferences:
     available = _available(user, db)
+    saved = {*(user.notify_kinds or DEFAULT_EMAIL_KINDS)}
+    if not user.message_email_chosen:
+        saved |= {k.value for k in MESSAGE_EMAIL_KINDS}
     return Preferences(
         email_notifications=user.email_notifications,
-        notify_kinds=[k for k in (NotifyKind(v) for v in (user.notify_kinds or DEFAULT_EMAIL_KINDS))
+        notify_kinds=[k for k in (NotifyKind(v) for v in sorted(saved))
                       if k in available or k in LEAD_ONLY_KINDS or k in CLAIM_KINDS],
         notify_address=user.notify_address,
         login_email=user.email,
@@ -322,6 +359,7 @@ def set_preferences(
             # from this person), so saving it must not switch them off.
             kinds |= {k.value for k in FEEDBACK_KINDS}
         user.notify_kinds = sorted(kinds)
+        user.message_email_chosen = True
     if payload.notify_address is not None:
         address = str(payload.notify_address).strip().lower()
         if address and "@" not in address:

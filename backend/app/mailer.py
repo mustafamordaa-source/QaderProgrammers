@@ -44,6 +44,8 @@ KIND_TEXT: dict[NotifyKind, str] = {
     NotifyKind.feedback_new: "posted feedback",
     NotifyKind.feedback_reply: "replied on feedback",
     NotifyKind.feedback_status: "changed the status of feedback",
+    NotifyKind.message_ask: "needs your answer",
+    NotifyKind.message_reply: "replied to your message",
 }
 
 last_error: str | None = None
@@ -91,6 +93,12 @@ def _visible(db, n: Notification, user: User) -> bool:
         from app.routers.feedback import can_see
 
         return n.feedback is not None and can_see(db, user)
+    if n.message_thread_id is not None:
+        from app.routers.messages import is_waiting, person_in
+
+        person = person_in(n.message, user) if n.message is not None else None
+        # No reminder for something that was answered or closed in the meantime.
+        return is_waiting(n.message, person) if n.kind is NotifyKind.message_ask else person is not None
     from app.routers.tasks import _can_see
 
     return n.task is not None and _can_see(n.task, user)
@@ -103,6 +111,25 @@ def _feedback_line(n: Notification) -> str:
 
 def _feedback_url(n: Notification) -> str:
     return f"{settings.hub_base_url.rstrip('/')}/team-feedback?f={n.feedback_id}"
+
+
+def _message_line(n: Notification) -> str:
+    thread = n.message
+    bits = ["to everybody" if thread.to_all else "to you"] if n.kind is NotifyKind.message_ask else []
+    # The key only: a linked task may be restricted.
+    if thread.task_id:
+        bits.append(f"about HUB-{thread.task_id}; decisions stay on the task")
+    return " · ".join(bits)
+
+
+def _message_subject(n: Notification) -> str:
+    from app.routers.messages import shown_subject
+
+    return shown_subject(n.message)
+
+
+def _message_url(n: Notification) -> str:
+    return f"{settings.hub_base_url.rstrip('/')}/team-messages?m={n.message_thread_id}"
 
 
 def _replies_to(n: Notification) -> str | None:
@@ -129,6 +156,9 @@ def compose(user: User, rows: list[Notification]) -> tuple[str, str]:
     if len(rows) == 1 and rows[0].feedback_id is not None:
         n = rows[0]
         subject = f"[Team hub] {_who(n)} {_kind_text(n)}: F-{n.feedback_id} {n.feedback.title}"[:180]
+    elif len(rows) == 1 and rows[0].message_thread_id is not None:
+        n = rows[0]
+        subject = f"[Team hub] {_who(n)} {_kind_text(n)}: {_message_subject(n)}"[:180]
     elif len(rows) == 1:
         n = rows[0]
         title = "" if n.task.restricted else f" {n.task.title}"
@@ -143,6 +173,15 @@ def compose(user: User, rows: list[Notification]) -> tuple[str, str]:
             if n.text:
                 lines += ["  > " + line for line in n.text.splitlines() or [""]]
             lines.append(f"  {_feedback_url(n)}")
+            lines.append("")
+            continue
+        if n.message_thread_id is not None:
+            lines.append(f"- {_who(n)} {_kind_text(n)}: {_message_subject(n)}")
+            if _message_line(n):
+                lines.append(f"  {_message_line(n)}")
+            if n.text:
+                lines += ["  > " + line for line in n.text.splitlines() or [""]]
+            lines.append(f"  {_message_url(n)}")
             lines.append("")
             continue
         task = n.task
@@ -184,6 +223,19 @@ def compose_html(user: User, rows: list[Notification]) -> str:
                              f'white-space:pre-wrap">{escape(n.text)}</blockquote>')
             parts.append(f'<a href="{escape(_feedback_url(n))}" style="display:inline-block;padding:6px 12px;'
                          'background:#2563eb;color:#fff;border-radius:6px;text-decoration:none">Open the post</a>')
+            parts.append("</div>")
+            continue
+        if n.message_thread_id is not None:
+            parts.append('<div style="border:1px solid #e5e7eb;border-radius:8px;padding:12px;margin:12px 0">')
+            parts.append(f"<p style=\"margin:0 0 4px\"><b>{escape(_who(n))}</b> {escape(_kind_text(n))}: "
+                         f'<b dir="auto">{escape(_message_subject(n))}</b></p>')
+            if _message_line(n):
+                parts.append(f'<p style="margin:0 0 8px;color:#6b7280;font-size:12px">{escape(_message_line(n))}</p>')
+            if n.text:
+                parts.append('<blockquote dir="auto" style="margin:0 0 8px;padding:6px 10px;border-left:3px solid #d1d5db;'
+                             f'white-space:pre-wrap">{escape(n.text)}</blockquote>')
+            parts.append(f'<a href="{escape(_message_url(n))}" style="display:inline-block;padding:6px 12px;'
+                         'background:#2563eb;color:#fff;border-radius:6px;text-decoration:none">Open the message</a>')
             parts.append("</div>")
             continue
         task = n.task

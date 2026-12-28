@@ -45,25 +45,32 @@ SCOPES: dict[str, str] = {
     "tasks:propose": "Propose tasks for a lead to triage (bots)",
     "feedback:read": "Read the feedback board",
     "feedback:write": "Post and comment on the feedback board",
+    "messages:write": "Send messages to people and reply to them",
     "tasks:review": "Approve or send back agent work in review, set queue tags (review bots)",
 }
 FEEDBACK_SCOPES: tuple[str, ...] = ("feedback:read", "feedback:write")
+# Never a default, for people or bots: whoever makes the token ticks it.
+MESSAGE_SCOPE = "messages:write"
 # Only a review bot's token carries it; people and other bots never do.
 REVIEW_SCOPE = "tasks:review"
 # What a person may put on a personal token.
 PERSON_SCOPES: tuple[str, ...] = tuple(s for s in SCOPES if s != REVIEW_SCOPE)
-DEFAULT_TOKEN_SCOPES: tuple[str, ...] = tuple(s for s in PERSON_SCOPES if s != "tasks:propose")
+DEFAULT_TOKEN_SCOPES: tuple[str, ...] = tuple(
+    s for s in PERSON_SCOPES if s not in ("tasks:propose", MESSAGE_SCOPE)
+)
 # What a bot token gets when the admin picks no scopes: read, propose, comment
 # on its own proposals.
 BOT_DEFAULT_SCOPES: tuple[str, ...] = ("tasks:read", "tasks:propose", "comments:write")
 # The most a bot token may hold. The feedback scopes are never a default: a
 # bot reads or posts feedback only when an admin ticks them on its token.
-BOT_SCOPES: tuple[str, ...] = BOT_DEFAULT_SCOPES + FEEDBACK_SCOPES
+BOT_SCOPES: tuple[str, ...] = BOT_DEFAULT_SCOPES + FEEDBACK_SCOPES + (MESSAGE_SCOPE,)
 # The most a bot with `can_work` may hold: the member scopes plus proposing.
 # `tasks:create` only lets it file subtasks of work it holds; its top-level
 # tasks stay proposals (see create_task).
 WORKER_BOT_SCOPES: tuple[str, ...] = PERSON_SCOPES
-WORKER_BOT_DEFAULT_SCOPES: tuple[str, ...] = tuple(s for s in PERSON_SCOPES if s not in FEEDBACK_SCOPES)
+WORKER_BOT_DEFAULT_SCOPES: tuple[str, ...] = tuple(
+    s for s in PERSON_SCOPES if s not in (*FEEDBACK_SCOPES, MESSAGE_SCOPE)
+)
 # A bot with `can_review`: read, review, and comment on what it reviewed.
 REVIEW_BOT_SCOPES: tuple[str, ...] = ("tasks:read", REVIEW_SCOPE, "comments:write")
 
