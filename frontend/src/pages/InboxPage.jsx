@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import TaskDetailModal from '../components/board/TaskDetailModal'
 import { PlainText } from '../components/Badges'
 import LoadMore from '../components/LoadMore'
-import NotificationItem from '../components/notifications/NotificationItem'
+import NotificationItem, { notificationPath } from '../components/notifications/NotificationItem'
 import { useNotifications } from '../components/notifications/NotificationsContext'
 import { INBOX_REASON_LABELS } from '../lib/constants'
 import { formatDateTime } from '../lib/format'
@@ -80,8 +80,8 @@ function NotificationsSection({ onOpenTask }) {
 
   function open(n) {
     if (!n.read_at) markRead(n)
-    if (n.feedback_id) navigate(`/team-feedback?f=${n.feedback_id}`)
-    else onOpenTask(n.task_id)
+    if (n.task_id) onOpenTask(n.task_id)
+    else navigate(notificationPath(n))
   }
 
   return (
@@ -142,7 +142,7 @@ function NotificationsSection({ onOpenTask }) {
 
 export default function InboxPage() {
   const { user, isLead } = useAuth()
-  const { unread } = useNotifications()
+  const { unread, messages } = useNotifications()
   const [searchParams, setSearchParams] = useSearchParams()
   const tab = searchParams.get('tab') === 'notifications' ? 'notifications' : 'waiting'
   const [items, setItems] = useState([])
@@ -223,13 +223,24 @@ export default function InboxPage() {
         </p>
       )}
 
+      {tab === 'waiting' && messages.waiting > 0 && (
+        <p className="mb-4 rounded-lg border border-warning bg-[color-mix(in_srgb,var(--status-warning)_12%,transparent)] px-3 py-2 text-sm">
+          {messages.waiting === 1 ? 'One message waits' : `${messages.waiting} messages wait`} for your answer.{' '}
+          <Link to="/team-messages?show=waiting" className="font-medium text-series1 underline-offset-2 hover:underline">
+            Open Messages
+          </Link>
+        </p>
+      )}
+
       {tab === 'notifications' ? (
         <NotificationsSection onOpenTask={openTask} />
       ) : loading ? (
         <p className="text-sm text-ink-muted">Loading inbox…</p>
       ) : items.length === 0 ? (
         <div className="rounded-xl border border-dashed border-hairline px-6 py-12 text-center">
-          <p className="text-sm font-medium">Nothing waits on you.</p>
+          <p className="text-sm font-medium">
+            {messages.waiting > 0 ? 'No task waits on you.' : 'Nothing waits on you.'}
+          </p>
         </div>
       ) : (
         <ul className="divide-y divide-hairline overflow-hidden rounded-xl border border-hairline bg-surface">

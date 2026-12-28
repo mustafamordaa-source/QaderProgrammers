@@ -59,7 +59,7 @@ container runs it on every start.
 
 ```bash
 cd backend
-.venv/bin/python -m pytest         # 228 tests
+.venv/bin/python -m pytest         # 793 tests
 ```
 
 They cover the transition matrix, the role guards, task visibility, user
@@ -70,7 +70,7 @@ check, rate limits, and migrating an old database file in place.
 ```bash
 cd frontend
 npm run check:routes               # client routes vs API paths (also runs on build)
-npm test                           # node --test: the move reasons (src/lib/moveReasons.test.js)
+npm test                           # node --test: move reasons, fleet, messages (src/lib/*.test.js)
 ```
 
 `npm test` also compares the frontend move rules with `frontend/src/lib/moveRules.server.json`, the server's rules as data; after a change in `transitions.py`, regenerate it with `cd backend && .venv/bin/python export_move_rules.py` (pytest fails while it is stale).
@@ -443,7 +443,8 @@ is a channel on top:
 1. A person creates a token on **Settings** (browser login only, so a leaked
    token cannot mint more). Scopes: `tasks:read`, `tasks:write`,
    `tasks:create`, `comments:write`, `claims`, `git:write`, `docs:write`,
-   `feedback:read`, `feedback:write` (bots: `tasks:propose`). Expiry is
+   `feedback:read`, `feedback:write`, `messages:read`, `messages:write` (the
+   last two never a default; see "Messages") (bots: `tasks:propose`). Expiry is
    required, 90 days at most. Only a SHA-256 of the secret is stored.
 2. The agent sends `Authorization: Bearer qhub_...` and, on every write,
    `X-Agent: <agent name>`. Everything it writes is marked `actor_kind=agent`
@@ -563,7 +564,12 @@ comment, timestamp, actor_kind, agent_name, token_id, data
 
 **feedback**, **feedback_votes**, **feedback_comments**, **feedback_settings**:
 the feedback board (see "Feedback"). A notification points at a task or at a
-feedback post (`notifications.task_id` or `notifications.feedback_id`).
+feedback post (`notifications.task_id` or `notifications.feedback_id`), or at a
+message (`notifications.message_thread_id` and `message_text_id`).
+
+**message_threads**, **message_texts**, **message_people**: messages without a
+task (see "Messages"). `message_people` holds the sender and everyone it was
+sent to, with when each one read and answered it.
 
 `task_events` is append-only: SQLite triggers refuse UPDATE and DELETE. It is
 the sole input to every KPI. The KPI layer reads five event types:
@@ -713,6 +719,16 @@ POST   /feedback/{id}/vote          your "+1" (people only); DELETE takes it bac
 POST   /feedback/{id}/comments      reply: {body}
 POST   /feedback/{id}/task          lead: make a task from the post and link the two
 GET    /feedback/visibility         {visible}; PUT {visible} (admin, browser only)
+GET    /messages                    your threads: ?show=all|unread|waiting|sent ?q (paged)
+POST   /messages                    send: {to: [handle or id], everybody, subject, body, needs_answer, task_id}
+GET    /messages/counts             {unread, waiting, attention}, in threads
+GET    /messages/{id}               one thread with its texts (12 or M-12); the sender also gets `receipts`
+POST   /messages/{id}/replies       reply: {body}
+POST   /messages/{id}/read          you opened it: {up_to?} (the person, never their agent)
+PATCH  /messages/{id}/texts/{tid}   author, 15 minutes: {body, subject?}
+POST   /messages/{id}/close         sender: answered, done; /reopen opens it again
+POST   /messages/{id}/texts/{tid}/hide  admin, browser only: hide one text, leave a trace
+GET    /messages/hidden             admin, browser only: which texts were hidden, by whom, when
 POST   /claude/fleet                the agent fleet push (signed like /claude/status)
 GET    /claude/fleet                admin: run mode, seats, a day of push lines; ?history_hours=0..24
 GET    /kpi/team   /kpi/me   /kpi/programmer/{id}
@@ -756,9 +772,9 @@ frontend/
 
 ### Client routes vs API paths
 
-The client routes are `/login`, `/board`, `/inbox`, `/documents`, `/guide`, `/metrics`, `/people`, `/server-logs`, `/shared-logins`, `/team-feedback` and `/settings`. None of them
+The client routes are `/login`, `/board`, `/inbox`, `/documents`, `/guide`, `/metrics`, `/people`, `/server-logs`, `/shared-logins`, `/team-feedback`, `/team-messages` and `/settings`. None of them
 may share a prefix with an API path (`/auth`, `/tasks`, `/users`, `/kpi`, `/logs`,
-`/claude`, `/feedback`, `/health`), because the Vite dev proxy matches by prefix: a client route named
+`/claude`, `/feedback`, `/messages`, `/health`), because the Vite dev proxy matches by prefix: a client route named
 after an API prefix gets handed to the backend on any hard page load — a
 refresh, a pasted link, a bookmark — while clicking through the app still works.
 That is why the metrics page is `/metrics` and not `/kpi`, and the people page
@@ -926,6 +942,58 @@ work: a post has votes and a thread, and no claim, criteria or points.
   (`notifications.task_id` is nullable since migration 0016) and join the same
   email batches. Kinds: `feedback_new`, `feedback_reply`, `feedback_status`.
 
+## Messages
+
+The **Messages** page (`/team-messages`) is for telling people something that is
+not a task: one person, several, or everybody. People reply underneath, in the
+same thread. It is not a chat: no typing signs, groups, files or reactions.
+
+- **Who sees a thread**: the sender and the people it was sent to. Everyone
+  else gets 404, admins included.
+- **Who writes**: members, leads and admins send. A viewer can be sent a
+  message, reads it and replies, but starts none. "Everybody" is every person
+  with an active account at that moment, viewers included; somebody who joins
+  later does not get it. A bot gets a message only when it is named, and never
+  from another bot.
+- **Needs an answer, or just for information**: the sender chooses. A message
+  that needs an answer stays marked for each person until they reply or the
+  sender closes it, also after they read it.
+- **Read by**: only the sender sees who read it and when. Opening the thread in
+  the browser counts as reading; "Mark all read" in the bell does not. An
+  agent cannot mark its person's messages as read.
+- **Bell**: one unread line for each thread and person, however many replies
+  arrive. In a message to everybody, the replies of the others are news for the
+  sender only; the rest can read them in the thread. Kinds: `message_ask`,
+  `message_new`, `message_reply`.
+- **Email**: one for each person when a message needs an answer, and one to the
+  sender for the first reply to it. A message for information sends none. The
+  two kinds are on until a person switches them off in Settings, also for
+  somebody who saved a list before messages existed
+  (`users.message_email_chosen`). An email that is still waiting is dropped when
+  the message was answered, closed or hidden in the meantime.
+- **Edit, close, hide**: the author edits a text for 15 minutes and it shows
+  "edited". The sender closes the thread, and can open it again. An admin hides
+  a text: its words disappear for everybody and a line says who hid it and
+  when. This works by number for a thread the admin is not in, and
+  `GET /messages/hidden` lists the traces, never the words. Hiding the first
+  text hides the subject too and closes the thread.
+- **Linked task**: the title shows only to people who may see the task; the
+  others see its number. Decisions about a task stay on the task.
+- **Agents**: reading needs `messages:read`, writing needs `messages:write` as
+  well, because every write answers the thread. No token gets either by default:
+  a person ticks them on their token, an admin on a bot's.
+  `GET /auth/scopes` leaves them out unless you add `?optional=true`, so an old
+  open page cannot tick them. A token without `messages:read` sees in
+  `/notifications` only the number ("M-12") and whether it waits for an answer.
+  A personal token also sends `asked_by_person: true` with each text, close and
+  reopen, or gets 422: an agent writes only when its person asked. The hub cannot check that; it makes the agent say it. The
+  agent's name shows beside the person's. All agents of one account together
+  start 10 messages, 2 of them to everybody, and write 40 replies in 24 hours.
+  For an agent, text by others carries `untrusted: true`, also in
+  `/notifications`.
+- **Look at it locally**: `powershell -ExecutionPolicy Bypass -File scripts/demo-messages.ps1`
+  starts the hub with made-up people and messages, and cleans up when it stops.
+
 ## Configuration
 
 Backend settings come from the environment (or a `backend/.env` file):
@@ -940,6 +1008,9 @@ Backend settings come from the environment (or a `backend/.env` file):
 | `API_TOKEN_MAX_DAYS` | `90` | Longest API token lifetime |
 | `RATE_LOGIN_PER_MINUTE` | `5` | Per address and email |
 | `RATE_TOKEN_READS_PER_MINUTE` / `RATE_TOKEN_WRITES_PER_MINUTE` | `300` / `60` | Per token |
+| `AGENT_MESSAGES_PER_DAY` / `AGENT_MESSAGE_REPLIES_PER_DAY` | `10` / `40` | Messages the agents of one account may start, and replies they may write, in 24 hours |
+| `AGENT_EVERYBODY_PER_DAY` | `2` | How many of those new messages may go to everybody |
+| `MESSAGE_EDIT_MINUTES` | `15` | How long an author may edit a message |
 | `LINT_BLOCKED_ID_PREFIXES` | empty | Task ID prefixes the text check refuses |
 | `REVIEW_TAGS` | `cs-queue-*,cs-fallback` | Tag patterns a review bot may add or remove |
 | `LOGS_GRAFANA_URL` / `LOGS_LOKI_UID` / `LOGS_GRAFANA_TOKEN` | empty | Grafana base URL, Loki datasource UID, Viewer service-account token; logs stay off until all three are set |
@@ -1008,6 +1079,34 @@ Alembic manages the schema (`backend/migrations/`). Add a revision under
 on start, after `deploy.sh` has taken a backup. `migrate.py` stamps a
 database made by the old `create_all` start-up at the baseline before
 upgrading it, so the staging database moves over without manual SQL.
+
+### Going back
+
+Going back over a migration needs two things together: the database file from
+before the deploy, and the code from before it. The old code alone does not
+work: `migrate.py` stops at a revision it does not know ("Can't locate revision
+identified by '0020'"), so the API container never starts. The backup alone does
+not work either: the new code migrates it again on start.
+
+Everything written in the hub after the backup is lost, tasks and comments too.
+So first take a copy of the file as it is now.
+
+1. Tell the team to stop writing, then copy the file as it is now:
+   `docker exec taskflow_api python backup.py /data/backups --label before-going-back --keep 0`
+2. In the folder the deploy ran in, stop the API: `docker compose stop api`
+3. Find the backup from before the deploy; its name ends in
+   `-pre-deploy-<new commit>.db`:
+   `docker run --rm -v taskflow_taskflow_data:/data alpine ls -1 /data/backups`
+4. Put it in place, and remove SQLite's side files, which belong to the newer
+   database:
+   `docker run --rm -v taskflow_taskflow_data:/data alpine sh -c 'cp /data/backups/<file> /data/taskflow.db && rm -f /data/taskflow.db-wal /data/taskflow.db-shm'`
+5. Start the old code: `git checkout <commit before the deploy>`, then
+   `docker compose up -d --build`
+6. Check: `docker exec taskflow_web wget -qO- http://127.0.0.1/api/health`, and
+   `docker exec taskflow_api python migrate.py --check` shows the old revision
+   as current and newest.
+7. Revert the merge on `main` before anybody pushes to it. A push to `main`
+   deploys, and would bring the new code back.
 
 ### Running the containers locally
 

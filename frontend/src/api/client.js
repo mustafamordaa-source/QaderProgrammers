@@ -173,13 +173,34 @@ export const api = {
   feedbackComment: (id, body) => request(`/feedback/${id}/comments`, { method: 'POST', body: { body } }),
   // Leads. payload: { kind, title, description, status, duplicate_reason }; answers the post with its task.
   feedbackMakeTask: (id, payload) => request(`/feedback/${id}/task`, { method: 'POST', body: payload }),
+  // Messages (page /team-messages): notes to people without a task.
+  // filters: { show ('all' | 'unread' | 'waiting' | 'sent'), q }
+  messagesPage: (filters, pageNumber, pageSize) => page('/messages', filters, pageNumber, pageSize),
+  // { unread, waiting, attention }: threads, not texts.
+  messageCounts: () => request('/messages/counts'),
+  message: (id) => request(`/messages/${id}`),
+  // payload: { to: [ids], everybody, subject, body, needs_answer, task_id }.
+  sendMessage: (payload) => request('/messages', { method: 'POST', body: payload }),
+  replyToMessage: (id, body) => request(`/messages/${id}/replies`, { method: 'POST', body: { body } }),
+  // Tells the sender you read it. `upTo` is the last text on the screen.
+  markMessageRead: (id, upTo) => request(`/messages/${id}/read`, { method: 'POST', body: { up_to: upTo } }),
+  // payload: { body, subject (the first text only) }.
+  editMessageText: (id, textId, payload) =>
+    request(`/messages/${id}/texts/${textId}`, { method: 'PATCH', body: payload }),
+  closeMessage: (id) => request(`/messages/${id}/close`, { method: 'POST' }),
+  reopenMessage: (id) => request(`/messages/${id}/reopen`, { method: 'POST' }),
+  // Admins. Answers the trace only: { text_id, thread_id, hidden_by, hidden_at }.
+  hideMessageText: (id, textId) => request(`/messages/${id}/texts/${textId}/hide`, { method: 'POST' }),
+  hiddenMessages: () => request('/messages/hidden'),
+
   // Active people who can be assigned work. `side` narrows to one "works on".
   programmers: (side) => request('/auth/users', { params: { role: 'member', side } }),
   // Every active person, for question addressees and name lookups.
   directory: () => request('/auth/users'),
 
   // Personal API tokens for agents.
-  scopes: () => request('/auth/scopes'),
+  // With the scopes a form offers but never ticks by itself (MESSAGE_SCOPES).
+  scopes: () => request('/auth/scopes', { params: { optional: 'true' } }),
   tokens: () => request('/auth/tokens'),
   createToken: (payload) => request('/auth/tokens', { method: 'POST', body: payload }),
   revokeToken: (id) => request(`/auth/tokens/${id}`, { method: 'DELETE' }),

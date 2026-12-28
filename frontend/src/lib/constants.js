@@ -276,10 +276,12 @@ export const BOT_SCOPES = {
   'comments:write': 'Comment on its own proposals',
 }
 
-// Scopes a bot gets only when an admin ticks them. Mirrors FEEDBACK_SCOPES in backend/app/deps.py.
+// Scopes a bot gets only when an admin ticks them. Mirrors FEEDBACK_SCOPES and MESSAGE_SCOPES in backend/app/deps.py.
 export const BOT_OPTIONAL_SCOPES = {
   'feedback:read': 'Read the feedback board',
   'feedback:write': 'Post and comment on the feedback board',
+  'messages:read': 'Read messages sent to it by name. Without it: only that one waits',
+  'messages:write': 'Send messages, reply and close them (needs messages:read too)',
 }
 
 // The extra scopes a bot that works tasks may hold. Mirrors WORKER_BOT_SCOPES.
@@ -436,6 +438,9 @@ export const NOTIFY_KIND_LABELS = {
   feedback_new: 'Feedback',
   feedback_reply: 'Feedback reply',
   feedback_status: 'Feedback status',
+  message_ask: 'Needs an answer',
+  message_new: 'Message',
+  message_reply: 'Message reply',
 }
 
 export const NOTIFY_KIND_VERBS = {
@@ -452,6 +457,9 @@ export const NOTIFY_KIND_VERBS = {
   feedback_new: 'posted feedback',
   feedback_reply: 'replied on feedback',
   feedback_status: 'changed the status of feedback',
+  message_ask: 'asks for your answer',
+  message_new: 'sent you a message',
+  message_reply: 'replied to a message',
 }
 
 // Settings checkboxes: what each email kind means to the reader.
@@ -467,6 +475,8 @@ export const NOTIFY_KIND_PREF_LABELS = {
   feedback_new: 'New feedback for me (leads: every new post)',
   feedback_reply: 'Replies on feedback I wrote or voted for',
   feedback_status: 'Status changes on feedback I wrote or voted for',
+  message_ask: 'A message needs my answer',
+  message_reply: 'First reply to a message I need answered',
 }
 
 export const NOTIFY_KIND_STYLES = {
@@ -483,6 +493,9 @@ export const NOTIFY_KIND_STYLES = {
   feedback_new: 'border-series1/40 text-series1',
   feedback_reply: 'border-series2/40 text-series2',
   feedback_status: 'border-series3/40 text-series3',
+  message_ask: 'border-warning/50 text-warning',
+  message_new: 'border-series1/40 text-series1',
+  message_reply: 'border-series2/40 text-series2',
 }
 
 // The most an API token may live. Mirrors settings.api_token_max_days.

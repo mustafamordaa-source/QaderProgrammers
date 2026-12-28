@@ -283,6 +283,9 @@ class User(Base):
     email_notifications: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     notify_kinds: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     notify_address: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # False until this person saves their email kinds on a form that offers the
+    # message kinds. Until then those count as on, whatever older list is saved.
+    message_email_chosen: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     # May read platform logs (members, leads, working bots). On by default; a
     # lead or admin can switch it off for one account.
     logs_access: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", nullable=False)
@@ -838,6 +841,11 @@ class NotifyKind(str, enum.Enum):
     feedback_new = "feedback_new"
     feedback_reply = "feedback_reply"
     feedback_status = "feedback_status"
+    # Messages: one that needs your answer, one just for information, a reply.
+    # These rows carry `message_thread_id` and no task.
+    message_ask = "message_ask"
+    message_new = "message_new"
+    message_reply = "message_reply"
 
 
 # What a person gets by email unless they change it. Leads also get
@@ -849,6 +857,7 @@ AUDIENCES: tuple[str, ...] = ("students", "teachers", "parents", "managers", "ad
 DEFAULT_EMAIL_KINDS: tuple[str, ...] = (
     "assigned", "question", "answered", "mention", "rejected", "review", "proposal",
     "feedback_new", "feedback_reply", "feedback_status",
+    "message_ask", "message_reply",
 )
 
 
@@ -860,9 +869,14 @@ class Notification(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
-    # One of the two is set: the task, or the feedback post, the row is about.
+    # One of the three is set: the task, the feedback post or the message
+    # thread the row is about.
     task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"), nullable=True)
     feedback_id: Mapped[int | None] = mapped_column(ForeignKey("feedback.id"), nullable=True, index=True)
+    message_thread_id: Mapped[int | None] = mapped_column(
+        ForeignKey("message_threads.id"), nullable=True, index=True
+    )
+    message_text_id: Mapped[int | None] = mapped_column(ForeignKey("message_texts.id"), nullable=True)
     # The comment that caused it (question, answer, mention), so an agent can
     # reply to exactly that comment.
     comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id"), nullable=True)
@@ -889,6 +903,7 @@ class Notification(Base):
     actor: Mapped[User | None] = relationship(foreign_keys=[actor_id], lazy="joined")
     task: Mapped[Task | None] = relationship(lazy="joined")
     feedback: Mapped["Feedback | None"] = relationship(lazy="joined", foreign_keys=[feedback_id])
+    message: Mapped["MessageThread | None"] = relationship(foreign_keys=[message_thread_id])
 
 
 class Area(Base):
@@ -1200,3 +1215,75 @@ class FeedbackSettings(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     team_visible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class MessageThread(Base):
+    """One message and the replies under it. Seen by the people in it and by
+    nobody else (see app/routers/messages.py)."""
+
+    __tablename__ = "message_threads"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    # Set when an admin hid the first text: the subject goes with it.
+    subject_hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    # Set by the sender. False: just for information.
+    needs_answer: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    # Sent with "everybody". Who that was at the time is in `people`.
+    to_all: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    actor_kind: Mapped[ActorKind] = mapped_column(
+        _str_enum(ActorKind, "message_actor_kind"), default=ActorKind.human, nullable=False
+    )
+    agent_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"), nullable=True)
+    replies_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    author: Mapped[User] = relationship(foreign_keys=[author_id], lazy="joined")
+    task: Mapped[Task | None] = relationship(foreign_keys=[task_id])
+    texts: Mapped[list["MessageText"]] = relationship(order_by="MessageText.id", viewonly=True)
+    people: Mapped[list["MessagePerson"]] = relationship(order_by="MessagePerson.user_id", viewonly=True)
+
+
+class MessageText(Base):
+    """What somebody wrote in a thread; the first one is the message itself."""
+
+    __tablename__ = "message_texts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    thread_id: Mapped[int] = mapped_column(ForeignKey("message_threads.id"), nullable=False, index=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    actor_kind: Mapped[ActorKind] = mapped_column(
+        _str_enum(ActorKind, "message_text_actor_kind"), default=ActorKind.human, nullable=False
+    )
+    agent_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # An admin hid it. The row stays; no answer of the API carries the words.
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    hidden_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+    author: Mapped[User] = relationship(foreign_keys=[author_id], lazy="joined")
+    hidden_by: Mapped[User | None] = relationship(foreign_keys=[hidden_by_id], lazy="joined")
+
+
+class MessagePerson(Base):
+    """One person in a thread: the sender or somebody it was sent to."""
+
+    __tablename__ = "message_people"
+
+    thread_id: Mapped[int] = mapped_column(ForeignKey("message_threads.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True, index=True)
+    is_sender: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    # First time the person opened it. Never set by the person's agent.
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_read_text_id: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    # Their first reply, and the agent that wrote it for them, if one did.
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    answered_agent: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+    user: Mapped[User] = relationship(lazy="joined")

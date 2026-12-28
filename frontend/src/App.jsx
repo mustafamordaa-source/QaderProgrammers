@@ -14,6 +14,7 @@ import AreasPage from './pages/AreasPage'
 import LogsPage from './pages/LogsPage'
 import ClaudeLoginsPage from './pages/ClaudeLoginsPage'
 import FeedbackPage from './pages/FeedbackPage'
+import MessagesPage from './pages/MessagesPage'
 import { parseTaskRef } from './lib/constants'
 
 /** /t/12 or /t/HUB-12 (short link; /tasks is an API prefix): open that task's dialog on the board. */
@@ -56,6 +57,8 @@ export default function App() {
           <Route path="/shared-logins" element={<ClaudeLoginsPage />} />
           {/* /feedback is the API path, so the page lives at /team-feedback. */}
           <Route path="/team-feedback" element={<FeedbackPage />} />
+          {/* /messages is the API path, so the page lives at /team-messages. */}
+          <Route path="/team-messages" element={<MessagesPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/board" replace />} />
       </Routes>

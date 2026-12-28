@@ -7,13 +7,38 @@ import { ROLE_LABELS } from '../lib/constants'
 import { useFeedbackVisible } from '../lib/feedback'
 import ThemeToggle from './ThemeToggle'
 import NotificationBell from './notifications/NotificationBell'
-import { NotificationsProvider } from './notifications/NotificationsContext'
+import { NotificationsProvider, useNotifications } from './notifications/NotificationsContext'
+import { countsLabel } from '../lib/messages'
 
 function navClass({ isActive }) {
   return [
-    'rounded-lg px-3 py-1.5 text-sm font-medium transition',
+    'shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition',
     isActive ? 'bg-surface-raised text-ink' : 'text-ink-secondary hover:text-ink',
   ].join(' ')
+}
+
+/** The Messages link with a number: threads that are new, or wait for your answer (amber). */
+function MessagesLink() {
+  const { messages } = useNotifications()
+  const words = countsLabel(messages)
+  return (
+    <NavLink to="/team-messages" className={navClass} title={words || undefined}>
+      Messages
+      {messages.attention > 0 && (
+        <>
+          <span
+            aria-hidden="true"
+            className={`tabular ms-1.5 inline-block min-w-[1.1rem] rounded-full px-1 text-center text-[10px] font-semibold leading-[1.1rem] ${
+              messages.waiting > 0 ? 'bg-warning text-black' : 'bg-series1 text-white'
+            }`}
+          >
+            {messages.attention > 99 ? '99+' : messages.attention}
+          </span>
+          <span className="sr-only"> ({words})</span>
+        </>
+      )}
+    </NavLink>
+  )
 }
 
 export default function AppShell() {
@@ -44,10 +69,11 @@ export default function AppShell() {
     <NotificationsProvider>
       <div className="min-h-screen">
         <header className="sticky top-0 z-20 border-b border-hairline bg-surface/90 backdrop-blur">
-          <div className="mx-auto flex max-w-[1400px] items-center gap-4 px-4 py-3 sm:px-6">
+          <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:flex-nowrap">
             <span className="text-base font-semibold tracking-tight">TaskFlow</span>
 
-            <nav className="flex flex-wrap items-center gap-1">
+            {/* On a phone the links are one line below that scrolls sideways. */}
+            <nav className="order-last flex w-full items-center gap-1 overflow-x-auto md:order-none md:w-auto md:flex-wrap md:overflow-visible">
               <NavLink to="/board" className={navClass}>
                 Board
               </NavLink>
@@ -57,6 +83,7 @@ export default function AppShell() {
               <NavLink to="/inbox" className={navClass}>
                 Inbox
               </NavLink>
+              <MessagesLink />
               <NavLink to="/documents" className={navClass}>
                 Documents
               </NavLink>
@@ -109,7 +136,7 @@ export default function AppShell() {
               <button
                 type="button"
                 onClick={logout}
-                className="rounded-lg border border-hairline px-3 py-1.5 text-sm text-ink-secondary transition hover:text-ink"
+                className="whitespace-nowrap rounded-lg border border-hairline px-3 py-1.5 text-sm text-ink-secondary transition hover:text-ink"
               >
                 Sign out
               </button>

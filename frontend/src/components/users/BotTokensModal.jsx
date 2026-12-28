@@ -18,7 +18,7 @@ const inputClass =
  *  limited to the three the server allows; a bot that works tasks may also
  *  hold the member scopes. */
 export default function BotTokensModal({ bot, onClose }) {
-  // The feedback scopes are offered, never ticked for you.
+  // The feedback and message scopes are offered, never ticked for you.
   const usualScopes = isWorkerBot(bot) ? { ...BOT_SCOPES, ...WORKER_BOT_EXTRA_SCOPES } : BOT_SCOPES
   const scopeChoices = { ...usualScopes, ...BOT_OPTIONAL_SCOPES }
   const [tokens, setTokens] = useState([])

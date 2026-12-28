@@ -17,6 +17,9 @@ review bot (`can_review`) on a task the worker bot handed back.
 Feedback posts have their own rows (`notify_feedback`): the same rules, and
 nobody hears about the board while it is hidden from them.
 
+Messages have their own rows (`notify_message`) and their own rules, because a
+message can reach many people: one unread row for each thread and person.
+
 Several agents can share one bot, each with a token bound to its agent name
 (`ApiToken.agent_name`). Each such agent gets its own row (`for_agent`), so
 read state is per agent. Rows for a bot go to the agents that worked the task
@@ -36,8 +39,8 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import (
-    DEFAULT_EMAIL_KINDS, ApiToken, CommentKind, EventType, Feedback, Notification, NotifyKind, Task, TaskStatus,
-    User, utcnow,
+    DEFAULT_EMAIL_KINDS, ApiToken, CommentKind, EventType, Feedback, MessageText, MessageThread, Notification, NotifyKind, Task,
+    TaskStatus, User, utcnow,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -59,6 +62,9 @@ REVIEW_VERDICT_KINDS = {NotifyKind.approved, NotifyKind.rejected}
 CLAIM_KINDS = {NotifyKind.claim_idle, NotifyKind.claim_freed}
 # About a feedback post, not a task.
 FEEDBACK_KINDS = {NotifyKind.feedback_new, NotifyKind.feedback_reply, NotifyKind.feedback_status}
+# About a message thread. `message_new` (just for information) never goes out by email.
+MESSAGE_KINDS = {NotifyKind.message_ask, NotifyKind.message_new, NotifyKind.message_reply}
+MESSAGE_EMAIL_KINDS = MESSAGE_KINDS - {NotifyKind.message_new}
 
 
 def mentioned_handles(text: str | None) -> set[str]:
@@ -70,6 +76,9 @@ def wants_email(user: User, kind: NotifyKind) -> bool:
         return False
     if kind in CLAIM_KINDS:
         # About work the person holds: always sent while email is on.
+        return True
+    if kind in MESSAGE_EMAIL_KINDS and not user.message_email_chosen:
+        # Their saved list is older than messages, so it says nothing about them.
         return True
     kinds = user.notify_kinds or list(DEFAULT_EMAIL_KINDS)
     return kind.value in kinds
@@ -252,6 +261,65 @@ def notify_feedback(
                 created_at=utcnow(),
                 email_state=("pending" if for_agent is None and not user.is_bot and wants_email(user, kind)
                              else "skipped"),
+            )
+            row.user = user
+            db.add(row)
+            out.append(row)
+    return out
+
+
+def notify_message(
+    db: Session,
+    auth: "Auth",
+    *,
+    users: Iterable[User],
+    thread: MessageThread,
+    text: MessageText,
+    kind: NotifyKind,
+    email: bool,
+) -> list[Notification]:
+    """Rows about a message thread, for people who are in it. `email` says
+    whether this text may go out by email at all; each person's settings then
+    decide.
+
+    A person has at most one unread row for a thread: more replies before they
+    look add nothing to the bell. A bot in a thread hears the sender, answers
+    to its own message, and texts that tag it; never another bot."""
+    now = utcnow()
+    tagged = mentioned_handles(text.body)
+    out: list[Notification] = []
+    for user in users:
+        if not user.is_active or user.id == auth.user.id:
+            continue
+        targets: list[str | None] = [None]
+        if user.is_bot:
+            asked = thread.author_id in (auth.user.id, user.id) or (user.handle or "").lower() in tagged
+            if auth.user.is_bot or not asked:
+                continue
+            # Agents of a shared bot that wrote in this thread get their own row.
+            wrote = set(db.scalars(select(MessageText.agent_name).where(
+                MessageText.thread_id == thread.id, MessageText.author_id == user.id,
+                MessageText.agent_name.is_not(None),
+            )))
+            targets += sorted(bound_agents(db, user) & wrote)
+        elif db.scalar(select(Notification.id).where(
+            Notification.user_id == user.id, Notification.message_thread_id == thread.id,
+            Notification.read_at.is_(None),
+        ).limit(1)):
+            continue
+        for for_agent in targets:
+            row = Notification(
+                user_id=user.id,
+                for_agent=for_agent,
+                message_thread_id=thread.id,
+                message_text_id=text.id,
+                kind=kind,
+                actor_id=auth.user.id,
+                actor_kind=auth.kind,
+                agent_name=auth.agent,
+                text=_excerpt(None, text.body),
+                created_at=now,
+                email_state="pending" if email and not user.is_bot and wants_email(user, kind) else "skipped",
             )
             row.user = user
             db.add(row)

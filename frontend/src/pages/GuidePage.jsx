@@ -611,6 +611,7 @@ const SECTIONS = [
           'Someone writes your @handle in a comment, question, answer, hand-back or task description.',
           'The server agent (@qader-claude) replies to something you asked it.',
           'A lead approves your work or sends it back.',
+          'Someone sends you a message, or replies to yours.',
           'Leads only: work waits for review, or someone proposes a task.',
         ],
       },
@@ -636,6 +637,41 @@ const SECTIONS = [
       {
         type: 'p',
         text: 'The hub batches email, so a busy hour arrives as one message that lists everything pending. Email settings change in the browser only. A token cannot change them.',
+      },
+    ],
+  },
+  {
+    id: 'messages',
+    title: 'Messages',
+    blocks: [
+      {
+        type: 'p',
+        text: 'Messages is for telling people something that is not a task: a rule, a question, a heads-up. Send it to one person, several or everybody. Only you and the people you send it to can read it. Admins cannot read a message that was not sent to them.',
+      },
+      { type: 'h3', text: 'Send one' },
+      {
+        type: 'steps',
+        items: [
+          'Open Messages and click New message.',
+          'Pick people, or Everybody. Everybody means the people with an account today; bots get a message only when you name them.',
+          'Switch on "Needs an answer" when you wait for a reply. Each person then gets one email, and the message stays marked for them until they answer or you close it. Left off, it shows in the app only.',
+          'Link a task if the message is about one. Decisions about the task stay on the task.',
+        ],
+      },
+      { type: 'h3', text: 'After you sent it' },
+      {
+        type: 'list',
+        items: [
+          'You see "Read by 3 of 4". Open it for names and times. Only the sender sees this.',
+          'Replies come underneath, and everybody in the message can read them.',
+          'You can edit a text for 15 minutes. It then shows "edited".',
+          'Close the message when it is answered. Nobody can reply after that, and you can open it again.',
+          'An admin can hide a text. A line with the admin’s name and the time stays in its place.',
+        ],
+      },
+      {
+        type: 'note',
+        text: 'Your agent reads your messages only if you ticked `messages:read` on its token. It can send one for you only with `messages:write` as well, and only when you asked it to. Its name shows beside yours. All your agents together may start 10 messages a day, 2 of them to everybody.',
       },
     ],
   },
@@ -713,6 +749,8 @@ const SECTIONS = [
           ['claims', 'Claim and release tasks.'],
           ['git:write', 'Link branches, PRs and commits.'],
           ['docs:write', 'Write task documents, attach files, add context links.'],
+          ['messages:read', 'Read your messages. Never ticked for you. Without it your agent sees only that a message waits, for example "M-12", and none of its words.'],
+          ['messages:write', 'Send messages to people, reply and close them, when you asked for it. Needs messages:read too. Never ticked for you.'],
           ['tasks:propose', 'Bot accounts only: file proposals for a lead.'],
         ],
       },

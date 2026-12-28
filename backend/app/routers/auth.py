@@ -11,6 +11,7 @@ from app import ratelimit
 from app.config import settings
 from app.deps import (
     DEFAULT_TOKEN_SCOPES,
+    MESSAGE_SCOPES,
     PERSON_SCOPES,
     SCOPES,
     Auth,
@@ -139,9 +140,11 @@ def list_users(
 
 
 @router.get("/scopes")
-def list_scopes() -> dict[str, str]:
-    """The scopes a person may put on a personal token."""
-    return {scope: SCOPES[scope] for scope in PERSON_SCOPES}
+def list_scopes(optional: bool = False) -> dict[str, str]:
+    """The scopes a person may put on a personal token. `optional=true` adds
+    the message scopes, which a form must never tick by itself: a page loaded
+    before they existed ticks everything it gets, so it does not get them."""
+    return {scope: SCOPES[scope] for scope in PERSON_SCOPES if optional or scope not in MESSAGE_SCOPES}
 
 
 @router.get("/tokens", response_model=list[ApiTokenOut])

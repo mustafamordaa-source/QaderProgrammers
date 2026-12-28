@@ -11,6 +11,8 @@ import {
   taskKey,
 } from '../../lib/constants'
 import { formatDateTime, formatRelative } from '../../lib/format'
+import { messagePath } from '../../lib/messages'
+import MessageIcon from '../messages/MessageIcon'
 
 const pill = 'inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium'
 
@@ -18,6 +20,19 @@ const pill = 'inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 
 export function notificationActor(n) {
   const who = n.actor || 'The hub'
   return n.actor_kind === 'agent' && n.agent_name ? `${who} (agent ${n.agent_name})` : who
+}
+
+/** Where a click on the row goes. */
+export function notificationPath(n) {
+  if (n.message_id) return messagePath(n.message_id)
+  return n.feedback_id ? `/team-feedback?f=${n.feedback_id}` : `/board?task=${n.task_id}`
+}
+
+/** The key and title of what the row is about: a message, a feedback post or a task. */
+function subjectOf(n) {
+  if (n.message_id) return { key: n.message?.key ?? `M-${n.message_id}`, title: n.message?.title ?? n.task_title }
+  if (n.feedback_id) return { key: n.feedback?.key ?? `F-${n.feedback_id}`, title: n.feedback?.title ?? n.task_title }
+  return { key: n.task?.key ?? taskKey(n.task_id), title: n.task?.title ?? n.task_title }
 }
 
 export function NotifyKindBadge({ kind }) {
@@ -79,7 +94,7 @@ function CollapsedText({ text, compact }) {
 
 /**
  * One notification. The header is the button that opens the task (or the
- * feedback post, for a row with `feedback_id`); a click
+ * feedback post or the message, for a row with `feedback_id` or `message_id`); a click
  * anywhere else on the row opens it too, except on links and controls inside
  * the text. `onMarkRead`, when given, adds a small "Mark read" control for
  * unread rows. Rows read with `expand=task,thread` carry a task snapshot, the
@@ -87,9 +102,9 @@ function CollapsedText({ text, compact }) {
  */
 export default function NotificationItem({ notification: n, onOpen, onMarkRead, compact = false }) {
   const unread = !n.read_at
-  // A row is about a task, or about a feedback post (feedback_id, no task).
-  const key = n.feedback_id ? (n.feedback?.key ?? `F-${n.feedback_id}`) : (n.task?.key ?? taskKey(n.task_id))
-  const title = n.feedback_id ? (n.feedback?.title ?? n.task_title) : (n.task?.title ?? n.task_title)
+  const { key, title } = subjectOf(n)
+  // A message that waits for your answer stands out, also after you read it.
+  const waiting = Boolean(n.message?.waiting)
   const snapshot = snapshotParts(n.task)
   const body = n.thread?.comment?.body ?? n.text
   const reply = n.thread?.replies_to
@@ -102,11 +117,16 @@ export default function NotificationItem({ notification: n, onOpen, onMarkRead, 
   }
 
   return (
-    <div className={`flex items-start gap-2 ${compact ? 'px-3 py-2.5' : 'px-4 py-3'} transition hover:bg-surface-raised`}>
+    <div
+      className={`flex items-start gap-2 ${compact ? 'px-3 py-2.5' : 'px-4 py-3'} transition hover:bg-surface-raised ${
+        waiting ? 'bg-[color-mix(in_srgb,var(--status-warning)_12%,transparent)] shadow-[inset_3px_0_0_var(--status-warning)]' : ''
+      }`}
+    >
       <span
         aria-hidden="true"
         className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${unread ? 'bg-series1' : 'bg-transparent'}`}
       />
+      {n.message_id && <MessageIcon className="mt-1 h-4 w-4 shrink-0 text-ink-secondary" />}
       <div className="min-w-0 flex-1 cursor-pointer" onClick={openFromRow}>
         <button type="button" onClick={() => onOpen(n)} className="block w-full min-w-0 text-start">
           <span className="flex flex-wrap items-center gap-1.5">
@@ -114,7 +134,11 @@ export default function NotificationItem({ notification: n, onOpen, onMarkRead, 
             <span dir="auto" className={`text-sm ${unread ? 'font-medium' : 'text-ink-secondary'}`}>
               {notificationActor(n)}
             </span>
-            <span className="text-sm text-ink-secondary">{NOTIFY_KIND_VERBS[n.kind] ?? n.kind}</span>
+            {waiting ? (
+              <span className="text-sm font-semibold">waits for your answer</span>
+            ) : (
+              <span className="text-sm text-ink-secondary">{NOTIFY_KIND_VERBS[n.kind] ?? n.kind}</span>
+            )}
             <span className="sr-only">{unread ? '(unread)' : '(read)'}</span>
           </span>
           <span className="mt-0.5 flex items-baseline gap-1.5">

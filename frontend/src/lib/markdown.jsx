@@ -427,6 +427,15 @@ const HEADING_CLASSES = {
 
 const ALIGN_CLASSES = { start: 'text-start', center: 'text-center', end: 'text-end' }
 
+/** The direction of a list item's first letter. `dir="auto"` does not do here: it
+ *  skips the texts inside, which have a direction of their own, and the bullets
+ *  of an Arabic list would stand on the left. */
+function itemDir(item) {
+  const letter = /\p{L}/u.exec(item?.children[0]?.text ?? '')
+  if (!letter) return undefined
+  return /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/.test(letter[0]) ? 'rtl' : 'ltr'
+}
+
 function renderBlocks(blocks, key, tight = false) {
   return blocks.map((block, index) => {
     const k = `${key}-${index}`
@@ -476,13 +485,14 @@ function renderBlocks(blocks, key, tight = false) {
         return (
           <Tag
             key={k}
+            dir={itemDir(block.items[0])}
             start={block.ordered && block.start !== 1 ? block.start : undefined}
             className={`mt-3 space-y-1 ps-6 first:mt-0 ${block.ordered ? 'list-decimal' : 'list-disc'}`}
           >
             {block.items.map((item, itemIndex) => (
               <li
                 key={`${k}-${itemIndex}`}
-                dir="auto"
+                dir={itemDir(item) ?? 'auto'}
                 className={item.checked !== null ? 'list-none' : ''}
               >
                 {item.checked !== null && (
